@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATHS = [
     SCRIPT_DIR / "config.json",

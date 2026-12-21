@@ -84,7 +84,7 @@ def _check_github_update() -> dict[str, Any]:
             return {"ok": False, "current": current, "error": str(e)}
 
     if not latest:
-        return {"ok": False, "current": current, "error": "Sürüm bilgisi alınamadı."}
+        return {"ok": False, "current": current, "error": "Could not retrieve latest version."}
     avail = _parse_semver(latest) > _parse_semver(current)
     return {
         "ok": True,
@@ -103,7 +103,7 @@ def _apply_github_update() -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=20) as resp:
             raw = resp.read()
     except Exception as e:
-        return {"ok": False, "error": f"İndirme hatası: {e}"}
+        return {"ok": False, "error": f"Download failed: {e}"}
 
     updated = 0
     tmp_dir = Path(tempfile.mkdtemp(prefix="llm_worker_upd_"))
@@ -112,7 +112,7 @@ def _apply_github_update() -> dict[str, Any]:
             zf.extractall(tmp_dir)
         roots = [p for p in tmp_dir.iterdir() if p.is_dir()]
         if not roots:
-            return {"ok": False, "error": "Geçersiz arşiv yapısı."}
+            return {"ok": False, "error": "Invalid archive structure."}
         src_root = roots[0]
         for src in src_root.rglob("*"):
             if not src.is_file():
@@ -125,14 +125,14 @@ def _apply_github_update() -> dict[str, Any]:
             shutil.copy2(src, dst)
             updated += 1
     except Exception as e:
-        return {"ok": False, "error": f"Kurulum hatası: {e}"}
+        return {"ok": False, "error": f"Install failed: {e}"}
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
     return {
         "ok": True,
         "updated_files": updated,
-        "message": f"{updated} dosya güncellendi (config.json ve logs/ korundu). Paneli Kapat → Aç yaparak yeniden yükle.",
+        "message": f"Updated {updated} files (config.json, mcp_config.json & logs/ preserved). Toggle plugin Off → On to reload.",
     }
 
 APP_URI = "ui://llm-worker/dashboard.html"
@@ -140,7 +140,7 @@ APP_MIME = "text/html;profile=mcp-app"
 APP_ONLY = {"ui": {"visibility": ["app"]}}
 
 MCP_APP_HTML = r"""<!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -325,102 +325,102 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   <div class="card head">
     <div>
       <div class="title">LLM Worker <span id="ver" style="color:var(--muted);font-weight:500;"></span></div>
-      <div class="sub" id="fb">Plugin içi ayarlar — Antigravity anında kullanır</div>
+      <div class="sub" id="fb">In-plugin settings — applied instantly by Antigravity</div>
     </div>
     <div class="row">
-      <span class="live-dot" id="liveDot" title="3 saniyede bir otomatik yenilenir">Canlı</span>
-      <button class="btn sm" id="updateBtn" title="GitHub üzerinden güncelleme kontrol et">↑ Güncelleme</button>
-      <button class="btn sm" id="refreshBtn" title="Şimdi yenile">↻ Yenile</button>
-      <span id="pill" class="pill on">AKTİF</span>
-      <button class="btn" id="toggleBtn">Kapat</button>
+      <span class="live-dot" id="liveDot" title="Auto-refreshes every 3 seconds">Live</span>
+      <button class="btn sm" id="updateBtn" title="Check GitHub for updates">↑ Updates</button>
+      <button class="btn sm" id="refreshBtn" title="Refresh now">↻ Refresh</button>
+      <span id="pill" class="pill on">ACTIVE</span>
+      <button class="btn" id="toggleBtn">Disable</button>
     </div>
   </div>
 
   <div class="card">
     <div class="between" style="margin-bottom:10px;">
-      <span class="lbl">Kullanım Özeti</span>
+      <span class="lbl">Usage Overview</span>
       <div class="row">
         <span class="sub" id="lastUpd" style="margin:0;"></span>
-        <div class="seg" role="group" aria-label="Görünüm modu">
-          <button type="button" id="viewSimple">Basit</button>
-          <button type="button" id="viewDetail" class="active">Detay</button>
+        <div class="seg" role="group" aria-label="View mode">
+          <button type="button" id="viewSimple">Simple</button>
+          <button type="button" id="viewDetail" class="active">Detail</button>
         </div>
       </div>
     </div>
     <div class="stats">
       <div class="kpi" style="--kcol:var(--warn);">
-        <div class="kpi-top"><span class="sl">Görev</span><span>⚡</span></div>
+        <div class="kpi-top"><span class="sl">Tasks</span><span>⚡</span></div>
         <div class="sv" id="sCalls">0</div>
-        <div class="ssub" id="sElapsed">0.0s toplam</div>
+        <div class="ssub" id="sElapsed">0.0s total</div>
       </div>
       <div class="kpi" style="--kcol:var(--blue);">
-        <div class="kpi-top"><span class="sl">Token</span><span>◈</span></div>
+        <div class="kpi-top"><span class="sl">Tokens</span><span>◈</span></div>
         <div class="sv" id="sTokens">0</div>
-        <div class="ratio-bar" title="Girdi (mavi) / Çıktı (yeşil)">
+        <div class="ratio-bar" title="Input (blue) / Output (green)">
           <div class="ratio-in" id="barIn" style="width:0%"></div>
           <div class="ratio-out" id="barOut" style="width:0%"></div>
         </div>
         <div class="ssub" id="sTokSplit"></div>
       </div>
       <div class="kpi" style="--kcol:var(--accent);">
-        <div class="kpi-top"><span class="sl">Maliyet</span><span>$</span></div>
+        <div class="kpi-top"><span class="sl">Cost</span><span>$</span></div>
         <div class="sv" id="sCost">$0.0000</div>
         <div class="ssub" id="sAvgCost"></div>
       </div>
       <div class="kpi" style="--kcol:var(--purple);">
-        <div class="kpi-top"><span class="sl">Ort. Hız</span><span>▲</span></div>
+        <div class="kpi-top"><span class="sl">Avg Speed</span><span>▲</span></div>
         <div class="sv" id="sSpeed">—</div>
-        <div class="ssub" id="sSpeedSub">tok/s (çıktı)</div>
+        <div class="ssub" id="sSpeedSub">tok/s (output)</div>
       </div>
     </div>
     <div id="detailWrap" class="detail-wrap open">
       <div class="charts-grid">
         <div class="viz-box">
-          <div class="viz-title"><span>Girdi / Çıktı</span><span id="donutPct" style="color:var(--accent);"></span></div>
+          <div class="viz-title"><span>Input / Output</span><span id="donutPct" style="color:var(--accent);"></span></div>
           <div class="donut-wrap">
-            <svg class="donut-svg" viewBox="0 0 100 100" id="donutSvg" aria-label="Token dağılımı">
+            <svg class="donut-svg" viewBox="0 0 100 100" id="donutSvg" aria-label="Token breakdown">
               <circle cx="50" cy="50" r="36" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="12"/>
               <circle id="arcIn" cx="50" cy="50" r="36" fill="none" stroke="var(--blue)" stroke-width="12" stroke-dasharray="0 227" transform="rotate(-90 50 50)"/>
               <circle id="arcOut" cx="50" cy="50" r="36" fill="none" stroke="var(--accent)" stroke-width="12" stroke-dasharray="0 227" stroke-dashoffset="0" transform="rotate(-90 50 50)"/>
               <text x="50" y="48" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="800" id="donutCenter">0</text>
-              <text x="50" y="61" text-anchor="middle" fill="var(--muted)" font-size="8.5">TOKEN</text>
+              <text x="50" y="61" text-anchor="middle" fill="var(--muted)" font-size="8.5">TOKENS</text>
             </svg>
             <div class="legend">
-              <div class="leg-item"><span class="leg-l"><span class="dot" style="background:var(--blue)"></span>Girdi</span><strong id="legIn">0</strong></div>
-              <div class="leg-item"><span class="leg-l"><span class="dot" style="background:var(--accent)"></span>Çıktı</span><strong id="legOut">0</strong></div>
+              <div class="leg-item"><span class="leg-l"><span class="dot" style="background:var(--blue)"></span>Input</span><strong id="legIn">0</strong></div>
+              <div class="leg-item"><span class="leg-l"><span class="dot" style="background:var(--accent)"></span>Output</span><strong id="legOut">0</strong></div>
             </div>
           </div>
         </div>
         <div class="viz-box">
-          <div class="viz-title"><span>Görev Token Grafiği</span><span style="font-weight:500;">son 14</span></div>
-          <svg class="bar-chart" id="barSvg" viewBox="0 0 320 104" preserveAspectRatio="none" aria-label="Görev token grafiği"></svg>
-          <div class="chart-tip" id="chartTip">Çubuğun üzerine gelerek görev detayını gör.</div>
+          <div class="viz-title"><span>Task Token Chart</span><span style="font-weight:500;">last 14</span></div>
+          <svg class="bar-chart" id="barSvg" viewBox="0 0 320 104" preserveAspectRatio="none" aria-label="Task token chart"></svg>
+          <div class="chart-tip" id="chartTip">Hover a bar to inspect task details.</div>
         </div>
       </div>
 
       <div class="viz-box">
-        <div class="viz-title"><span>Model Dağılımı</span><span id="modelCount"></span></div>
+        <div class="viz-title"><span>Model Breakdown</span><span id="modelCount"></span></div>
         <div class="model-bars" id="modelBars">
-          <div class="sub" style="margin:0;">Henüz veri yok.</div>
+          <div class="sub" style="margin:0;">No data yet.</div>
         </div>
       </div>
 
-      <div class="lbl">Son Görevler</div>
+      <div class="lbl">Recent Tasks</div>
       <div class="tbl-wrap">
         <table class="dt">
           <thead>
             <tr>
-              <th>Görev</th>
+              <th>Task</th>
               <th>Model</th>
-              <th class="num">Girdi + Çıktı</th>
-              <th class="num">Süre</th>
-              <th class="num">Hız</th>
-              <th class="num">Maliyet</th>
-              <th>Tür</th>
+              <th class="num">In + Out</th>
+              <th class="num">Time</th>
+              <th class="num">Speed</th>
+              <th class="num">Cost</th>
+              <th>Type</th>
             </tr>
           </thead>
           <tbody id="recentBody">
-            <tr><td colspan="7" style="color:var(--muted);text-align:center;padding:10px;">Henüz görev yok.</td></tr>
+            <tr><td colspan="7" style="color:var(--muted);text-align:center;padding:10px;">No tasks yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -429,36 +429,36 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 
   <div class="card">
     <div class="between">
-      <span class="lbl">1. Sağlayıcılar</span>
-      <button class="btn primary sm" onclick="toggleForm('pvForm')">+ Sağlayıcı Ekle</button>
+      <span class="lbl">1. Providers</span>
+      <button class="btn primary sm" onclick="toggleForm('pvForm')">+ Add Provider</button>
     </div>
     <div id="pvForm" class="form">
       <div class="row">
         <select id="pvPreset" onchange="applyPreset()">
-          <option value="">Şablon seç (opsiyonel)...</option>
+          <option value="">Choose preset (optional)...</option>
           <option value="openrouter">OpenRouter</option>
-          <option value="ollama">Ollama (Yerel)</option>
-          <option value="lmstudio">LM Studio (Yerel)</option>
+          <option value="ollama">Ollama (Local)</option>
+          <option value="lmstudio">LM Studio (Local)</option>
           <option value="deepseek">DeepSeek API</option>
           <option value="openai">OpenAI</option>
           <option value="groq">Groq</option>
           <option value="together">Together AI</option>
-          <option value="custom">Özel (Custom URL)</option>
+          <option value="custom">Custom URL</option>
         </select>
-        <input id="pvName" placeholder="Ad" style="width:110px;">
+        <input id="pvName" placeholder="Name" style="width:110px;">
         <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:170px;">
       </div>
       <div class="row">
-        <input id="pvEnv" placeholder="API Key env (yerelde boş)" style="width:165px;">
+        <input id="pvEnv" placeholder="API Key env (blank for local)" style="width:175px;">
         <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
-          <input type="checkbox" id="pvReq"> Key zorunlu
+          <input type="checkbox" id="pvReq"> Key required
         </label>
         <input id="pvModel" placeholder="Model ID" style="flex:1;min-width:140px;">
-        <button class="btn sm" onclick="fetchPvModels()">Modelleri Getir</button>
+        <button class="btn sm" onclick="fetchPvModels()">Fetch Models</button>
       </div>
       <div class="row">
         <select id="pvPick" style="display:none;flex:1;" onchange="if(this.value) document.getElementById('pvModel').value=this.value;"></select>
-        <button class="btn primary sm" onclick="saveProvider()">Kaydet</button>
+        <button class="btn primary sm" onclick="saveProvider()">Save</button>
       </div>
       <div id="pvMsg" class="sub"></div>
     </div>
@@ -467,15 +467,15 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 
   <div class="card">
     <div class="between">
-      <span class="lbl">2. Profiller (Aktif Model)</span>
-      <button class="btn primary sm" onclick="toggleForm('pfForm')">+ Profil Ekle</button>
+      <span class="lbl">2. Profiles (Active Model)</span>
+      <button class="btn primary sm" onclick="toggleForm('pfForm')">+ Add Profile</button>
     </div>
     <div id="pfForm" class="form">
       <div class="row">
-        <input id="pfName" placeholder="Profil adı" style="width:110px;">
+        <input id="pfName" placeholder="Profile name" style="width:110px;">
         <select id="pfProv"></select>
         <input id="pfModel" placeholder="Model ID" style="flex:1;min-width:140px;">
-        <button class="btn sm" onclick="fetchPfModels()">Modelleri Getir</button>
+        <button class="btn sm" onclick="fetchPfModels()">Fetch Models</button>
       </div>
       <div class="row">
         <select id="pfPick" style="display:none;flex:1;" onchange="if(this.value) document.getElementById('pfModel').value=this.value;"></select>
@@ -486,8 +486,8 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
           <option value="medium">reasoning: medium</option>
           <option value="high">reasoning: high</option>
         </select>
-        <input id="pfDesc" placeholder="Açıklama" style="flex:1;min-width:110px;">
-        <button class="btn primary sm" onclick="saveProfile()">Kaydet</button>
+        <input id="pfDesc" placeholder="Description" style="flex:1;min-width:110px;">
+        <button class="btn primary sm" onclick="saveProfile()">Save</button>
       </div>
     </div>
     <div class="profiles" id="profiles"></div>
@@ -537,7 +537,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     try {
       const d = new Date(iso);
       if (isNaN(d.getTime())) return "";
-      return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      return d.toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
     } catch (e) { return ""; }
   }
 
@@ -570,7 +570,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     document.getElementById("pvEnv").value = p.env;
     document.getElementById("pvReq").checked = p.req;
     document.getElementById("pvPick").style.display = "none";
-    document.getElementById("pvMsg").textContent = p.env ? `Ortam değişkeni: ${p.env}` : "Yerel/anahtarsız mod.";
+    document.getElementById("pvMsg").textContent = p.env ? `Environment variable: ${p.env}` : "Local / keyless mode.";
   };
 
   window.fetchPvModels = async () => {
@@ -578,16 +578,16 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const api_key_env = document.getElementById("pvEnv").value.trim();
     const msg = document.getElementById("pvMsg");
     const sel = document.getElementById("pvPick");
-    if (!base_url) { msg.textContent = "Önce şablon seç veya Base URL gir."; return; }
-    msg.textContent = "Modeller getiriliyor...";
+    if (!base_url) { msg.textContent = "Select a preset or enter Base URL first."; return; }
+    msg.textContent = "Fetching models...";
     try {
       const data = parseRes(await callTool("worker_app_fetch_models", { base_url, api_key_env }));
-      if (!data || !data.ok) { msg.textContent = "Hata: " + ((data && data.error) || "bağlanılamadı"); return; }
-      sel.innerHTML = `<option value="">${data.models.length} model — seç...</option>` +
+      if (!data || !data.ok) { msg.textContent = "Error: " + ((data && data.error) || "connection failed"); return; }
+      sel.innerHTML = `<option value="">${data.models.length} models — pick one...</option>` +
         data.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
       sel.style.display = "block";
-      msg.textContent = `${data.models.length} canlı model yüklendi.`;
-    } catch (e) { msg.textContent = "İstek başarısız."; }
+      msg.textContent = `Loaded ${data.models.length} live models.`;
+    } catch (e) { msg.textContent = "Request failed."; }
   };
 
   window.fetchPfModels = async () => {
@@ -595,13 +595,13 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const sel = document.getElementById("pfPick");
     if (!provider) return;
     sel.style.display = "block";
-    sel.innerHTML = `<option value="">Yükleniyor...</option>`;
+    sel.innerHTML = `<option value="">Loading...</option>`;
     try {
       const data = parseRes(await callTool("worker_app_fetch_models", { provider }));
-      if (!data || !data.ok) { sel.innerHTML = `<option value="">Hata</option>`; return; }
-      sel.innerHTML = `<option value="">${data.models.length} model — seç...</option>` +
+      if (!data || !data.ok) { sel.innerHTML = `<option value="">Error</option>`; return; }
+      sel.innerHTML = `<option value="">${data.models.length} models — pick one...</option>` +
         data.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
-    } catch (e) { sel.innerHTML = `<option value="">Hata</option>`; }
+    } catch (e) { sel.innerHTML = `<option value="">Error</option>`; }
   };
 
   window.saveProvider = async () => {
@@ -610,27 +610,27 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const model = document.getElementById("pvModel").value.trim();
     const api_key_env = document.getElementById("pvEnv").value.trim();
     const requires_key = document.getElementById("pvReq").checked;
-    if (!name || !base_url || !model) { setMsg("Ad, Base URL ve Model zorunlu."); return; }
+    if (!name || !base_url || !model) { setMsg("Name, Base URL, and Model are required."); return; }
     const res = await callTool("worker_app_save_provider", { name, base_url, model, api_key_env, requires_key });
     render(parseRes(res));
     document.getElementById("pvForm").classList.remove("open");
-    setMsg(`'${name}' eklendi.`);
+    setMsg(`Added '${name}'.`);
   };
 
   window.delProvider = async (name) => {
     const res = await callTool("worker_app_delete_provider", { name });
     render(parseRes(res));
-    setMsg(`'${name}' silindi.`);
+    setMsg(`Removed '${name}'.`);
   };
 
   window.pingProv = async (name) => {
     const el = document.getElementById("ping-" + name);
-    if (el) el.innerHTML = `<span class="badge opt">test...</span>`;
+    if (el) el.innerHTML = `<span class="badge opt">testing...</span>`;
     const data = parseRes(await callTool("worker_app_ping", { provider: name }));
     if (el) {
       el.innerHTML = data && data.ok
         ? `<span class="badge ok">OK ${data.latency_ms}ms (${data.models_count})</span>`
-        : `<span class="badge err">HATA</span>`;
+        : `<span class="badge err">ERROR</span>`;
     }
   };
 
@@ -640,17 +640,17 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const model = document.getElementById("pfModel").value.trim();
     const reasoning_effort = document.getElementById("pfReason").value;
     const description = document.getElementById("pfDesc").value.trim();
-    if (!name || !provider || !model) { setMsg("Profil adı, sağlayıcı ve model zorunlu."); return; }
+    if (!name || !provider || !model) { setMsg("Profile name, provider, and model are required."); return; }
     const res = await callTool("worker_app_save_profile", { name, provider, model, reasoning_effort, description });
     render(parseRes(res));
     document.getElementById("pfForm").classList.remove("open");
-    setMsg(`'${name}' profili kaydedildi.`);
+    setMsg(`Saved profile '${name}'.`);
   };
 
   window.delProfile = async (name) => {
     const res = await callTool("worker_app_delete_profile", { name });
     render(parseRes(res));
-    setMsg(`'${name}' silindi.`);
+    setMsg(`Removed '${name}'.`);
   };
 
   function render(s) {
@@ -659,9 +659,9 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     document.getElementById("ver").textContent = "v" + (s.version || "");
     const pill = document.getElementById("pill");
     const tbtn = document.getElementById("toggleBtn");
-    pill.textContent = s.enabled ? "AKTİF" : "PASİF";
+    pill.textContent = s.enabled ? "ACTIVE" : "DISABLED";
     pill.className = "pill " + (s.enabled ? "on" : "off");
-    tbtn.textContent = s.enabled ? "Kapat" : "Aç";
+    tbtn.textContent = s.enabled ? "Disable" : "Enable";
 
     const st = s.stats || {};
     const totalCalls = st.total_calls || 0;
@@ -675,16 +675,16 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const outPct = totalTok > 0 ? 100 - inPct : 0;
 
     document.getElementById("sCalls").textContent = totalCalls;
-    document.getElementById("sTokens").textContent = totalTok.toLocaleString("tr-TR");
+    document.getElementById("sTokens").textContent = totalTok.toLocaleString("en-US");
     document.getElementById("sCost").textContent = "$" + totalCost.toFixed(4);
-    document.getElementById("sSpeed").textContent = avgSpeed ? avgSpeed.toLocaleString("tr-TR") : "—";
+    document.getElementById("sSpeed").textContent = avgSpeed ? avgSpeed.toLocaleString("en-US") : "—";
     document.getElementById("barIn").style.width = inPct + "%";
     document.getElementById("barOut").style.width = outPct + "%";
     document.getElementById("sTokSplit").textContent = totalTok
-      ? `${pTok.toLocaleString("tr-TR")} + ${cTok.toLocaleString("tr-TR")}`
+      ? `${pTok.toLocaleString("en-US")} + ${cTok.toLocaleString("en-US")}`
       : "";
-    document.getElementById("sElapsed").textContent = totalElapsed ? `${totalElapsed.toFixed(1)}s toplam` : "0.0s toplam";
-    document.getElementById("sAvgCost").textContent = totalCalls ? `ort. $${(totalCost / totalCalls).toFixed(4)}` : "";
+    document.getElementById("sElapsed").textContent = totalElapsed ? `${totalElapsed.toFixed(1)}s total` : "0.0s total";
+    document.getElementById("sAvgCost").textContent = totalCalls ? `avg $${(totalCost / totalCalls).toFixed(4)}` : "";
 
     // Donut chart (r=36 -> circumference ≈ 226.19)
     const CIRC = 2 * Math.PI * 36;
@@ -698,9 +698,9 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     document.getElementById("donutCenter").textContent = totalTok >= 1000
       ? (totalTok / 1000).toFixed(totalTok >= 10000 ? 0 : 1) + "k"
       : String(totalTok);
-    document.getElementById("donutPct").textContent = totalTok ? `%${outPct} çıktı` : "";
-    document.getElementById("legIn").textContent = pTok.toLocaleString("tr-TR");
-    document.getElementById("legOut").textContent = cTok.toLocaleString("tr-TR");
+    document.getElementById("donutPct").textContent = totalTok ? `${outPct}% out` : "";
+    document.getElementById("legIn").textContent = pTok.toLocaleString("en-US");
+    document.getElementById("legOut").textContent = cTok.toLocaleString("en-US");
 
     const tbody = document.getElementById("recentBody");
     const recent = Array.isArray(st.recent) ? st.recent : [];
@@ -710,7 +710,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const chartTip = document.getElementById("chartTip");
     const barsData = recent.slice(0, 14).reverse();
     if (!barsData.length) {
-      barSvg.innerHTML = `<text x="160" y="56" text-anchor="middle" fill="#8ea3b5" font-size="11">Henüz görev verisi yok</text>`;
+      barSvg.innerHTML = `<text x="160" y="56" text-anchor="middle" fill="#8ea3b5" font-size="11">No task data yet</text>`;
     } else {
       const maxTot = Math.max(1, ...barsData.map(x => (x.prompt_tokens || 0) + (x.completion_tokens || 0)));
       const W = 320, H = 96, padX = 8, plotH = 74, baseY = 82;
@@ -728,7 +728,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
         const yIn = baseY - hIn;
         const yOut = yIn - hOut;
         const spd = r.elapsed_s > 0 ? Math.round(ct / r.elapsed_s) : 0;
-        const tip = `#${r.index || i + 1} · ${r.model} · ${pt.toLocaleString("tr-TR")}+${ct.toLocaleString("tr-TR")} tok · ${Number(r.elapsed_s || 0).toFixed(2)}s (${spd} tok/s) · $${Number(r.cost || 0).toFixed(4)}`;
+        const tip = `#${r.index || i + 1} · ${r.model} · ${pt.toLocaleString("en-US")}+${ct.toLocaleString("en-US")} tok · ${Number(r.elapsed_s || 0).toFixed(2)}s (${spd} tok/s) · $${Number(r.cost || 0).toFixed(4)}`;
         svgHtml += `<g class="bar-g" data-tip="${esc(tip)}">` +
           `<rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${bw.toFixed(1)}" height="${hIn.toFixed(1)}" rx="2" fill="#58a6ff"/>` +
           `<rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${bw.toFixed(1)}" height="${hOut.toFixed(1)}" rx="2" fill="#38d39f"/>` +
@@ -744,32 +744,32 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     // Model breakdown horizontal bars
     const byModel = Array.isArray(st.by_model) ? st.by_model : [];
     const modelBars = document.getElementById("modelBars");
-    document.getElementById("modelCount").textContent = byModel.length ? `${byModel.length} model` : "";
+    document.getElementById("modelCount").textContent = byModel.length ? `${byModel.length} model${byModel.length > 1 ? "s" : ""}` : "";
     if (!byModel.length) {
-      modelBars.innerHTML = `<div class="sub" style="margin:0;">Henüz veri yok.</div>`;
+      modelBars.innerHTML = `<div class="sub" style="margin:0;">No data yet.</div>`;
     } else {
       modelBars.innerHTML = byModel.map(m => {
         const share = totalTok > 0 ? Math.round((m.tokens / totalTok) * 100) : 0;
         return `<div class="mb-row">` +
           `<div class="mb-head"><span class="code-pill">${esc(m.key)}</span>` +
-          `<span style="color:var(--muted);font-family:monospace;">${m.calls} görev · ${m.tokens.toLocaleString("tr-TR")} tok (%${share}) · <span style="color:var(--accent);">$${Number(m.cost || 0).toFixed(4)}</span></span></div>` +
+          `<span style="color:var(--muted);font-family:monospace;">${m.calls} tasks · ${m.tokens.toLocaleString("en-US")} tok (${share}%) · <span style="color:var(--accent);">$${Number(m.cost || 0).toFixed(4)}</span></span></div>` +
           `<div class="mb-track"><div class="mb-fill" style="width:${share}%"></div></div>` +
         `</div>`;
       }).join("");
     }
 
     if (!recent.length) {
-      tbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:10px;">Henüz görev yok.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:10px;">No tasks yet.</td></tr>`;
     } else {
       const rows = recent.map(r => {
-        const kind = r.patch_mode ? "patch" : (r.wrote_file ? "dosya" : "soru");
+        const kind = r.patch_mode ? "patch" : (r.wrote_file ? "file" : "ask");
         const tsStr = fmtTime(r.ts);
         const spd = r.elapsed_s > 0 ? Math.round((r.completion_tokens || 0) / r.elapsed_s) : 0;
-        const label = `${r.index || ""}. çağrı` + (tsStr ? ` <span style="color:var(--muted);font-size:9.5px;">${esc(tsStr)}</span>` : "");
+        const label = `#${r.index || ""}` + (tsStr ? ` <span style="color:var(--muted);font-size:9.5px;">${esc(tsStr)}</span>` : "");
         return `<tr>` +
           `<td>${label}</td>` +
           `<td><span class="code-pill">${esc(r.model || "?")}</span></td>` +
-          `<td class="num">${(r.prompt_tokens || 0).toLocaleString("tr-TR")} + ${(r.completion_tokens || 0).toLocaleString("tr-TR")}</td>` +
+          `<td class="num">${(r.prompt_tokens || 0).toLocaleString("en-US")} + ${(r.completion_tokens || 0).toLocaleString("en-US")}</td>` +
           `<td class="num">${Number(r.elapsed_s || 0).toFixed(2)}s</td>` +
           `<td class="num"><span class="spd-pill">${spd ? spd + " t/s" : "—"}</span></td>` +
           `<td class="num"><span class="cost-pill">$${Number(r.cost || 0).toFixed(4)}</span></td>` +
@@ -777,9 +777,9 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
         `</tr>`;
       }).join("");
       const totalRow = `<tr class="total-row">` +
-        `<td>Toplam</td>` +
-        `<td>${totalCalls} görev</td>` +
-        `<td class="num">${totalTok.toLocaleString("tr-TR")} token</td>` +
+        `<td>Total</td>` +
+        `<td>${totalCalls} tasks</td>` +
+        `<td class="num">${totalTok.toLocaleString("en-US")} tokens</td>` +
         `<td class="num">${totalElapsed ? totalElapsed.toFixed(1) + "s" : "—"}</td>` +
         `<td class="num"><span class="spd-pill">${avgSpeed ? avgSpeed + " t/s" : "—"}</span></td>` +
         `<td class="num"><span class="cost-pill">$${totalCost.toFixed(4)}</span></td>` +
@@ -789,7 +789,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     }
 
     const upd = document.getElementById("lastUpd");
-    if (upd) upd.textContent = "Güncellendi " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (upd) upd.textContent = "Updated " + new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
     const pr = document.getElementById("providers");
     const pfProv = document.getElementById("pfProv");
@@ -797,7 +797,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     pr.innerHTML = "";
     pfProv.innerHTML = "";
     const pvEntries = Object.entries(s.providers || {});
-    if (!pvEntries.length) pr.innerHTML = `<div class="sub">Henüz sağlayıcı yok. "+ Sağlayıcı Ekle" ile ekle.</div>`;
+    if (!pvEntries.length) pr.innerHTML = `<div class="sub">No providers yet. Click "+ Add Provider" to add one.</div>`;
     pvEntries.forEach(([name, p]) => {
       const opt = document.createElement("option");
       opt.value = name; opt.textContent = name;
@@ -805,27 +805,27 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       pfProv.appendChild(opt);
       const keyBadge = p.key_set
         ? `<span class="badge ok">SET</span>`
-        : (p.requires_key ? `<span class="badge err">${p.api_key_env}</span>` : `<span class="badge opt">opsiyonel</span>`);
+        : (p.requires_key ? `<span class="badge err">${p.api_key_env}</span>` : `<span class="badge opt">optional</span>`);
       const row = document.createElement("div");
       row.className = "pv-row";
       row.innerHTML = `<div><strong>${name}</strong> <span style="color:var(--blue);font-family:monospace;font-size:11px;">${p.model}</span> ${keyBadge} <span id="ping-${name}"></span></div>` +
-        `<div class="row"><button class="btn sm" onclick="pingProv('${name}')">Test Et</button><button class="btn sm" onclick="delProvider('${name}')">Sil</button></div>`;
+        `<div class="row"><button class="btn sm" onclick="pingProv('${name}')">Test</button><button class="btn sm" onclick="delProvider('${name}')">Remove</button></div>`;
       pr.appendChild(row);
     });
 
     const pg = document.getElementById("profiles");
     pg.innerHTML = "";
     const pfEntries = Object.entries(s.profiles || {});
-    if (!pfEntries.length) pg.innerHTML = `<div class="sub">Henüz profil yok. "+ Profil Ekle" ile ekle.</div>`;
+    if (!pfEntries.length) pg.innerHTML = `<div class="sub">No profiles yet. Click "+ Add Profile" to add one.</div>`;
     pfEntries.forEach(([name, p]) => {
       const d = document.createElement("div");
       d.className = "pcard" + (name === s.default_profile ? " active" : "");
-      d.innerHTML = `<div class="pn"><span>${name}</span><button class="btn sm" onclick="event.stopPropagation();delProfile('${name}')">Sil</button></div>` +
+      d.innerHTML = `<div class="pn"><span>${name}</span><button class="btn sm" onclick="event.stopPropagation();delProfile('${name}')">Remove</button></div>` +
         `<div class="pm">${p.provider}/${p.model}</div>` +
         `<div class="pd">reasoning: ${p.reasoning_effort || "auto"}${p.description ? " · " + p.description : ""}</div>`;
       d.onclick = async () => {
         render(parseRes(await callTool("worker_set_mode", { default_profile: name })));
-        setMsg("Aktif profil: " + name);
+        setMsg("Active profile: " + name);
       };
       pg.appendChild(d);
     });
@@ -836,13 +836,13 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     if (refreshing) return;
     refreshing = true;
     try { render(parseRes(await callTool("worker_status", {}))); }
-    catch (e) { setMsg("Yenileme hatası"); }
+    catch (e) { setMsg("Refresh error"); }
     finally { refreshing = false; }
   }
 
   document.getElementById("viewSimple").onclick = () => applyViewMode("simple");
   document.getElementById("viewDetail").onclick = () => applyViewMode("detail");
-  document.getElementById("refreshBtn").onclick = () => { refresh(); setMsg("Yenilendi"); };
+  document.getElementById("refreshBtn").onclick = () => { refresh(); setMsg("Refreshed"); };
   applyViewMode(viewMode);
 
   let latestUpdate = null;
@@ -850,54 +850,54 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   updateBtn.onclick = async () => {
     if (latestUpdate && latestUpdate.update_available) {
       updateBtn.disabled = true;
-      updateBtn.textContent = "Güncelleniyor...";
+      updateBtn.textContent = "Updating...";
       try {
         const res = parseRes(await callTool("worker_app_apply_update", {}));
         if (res && res.ok) {
-          updateBtn.textContent = "✓ Güncellendi";
+          updateBtn.textContent = "✓ Updated";
           updateBtn.classList.remove("primary");
           latestUpdate = null;
-          setMsg(res.message || "Güncellendi! Kapat → Aç yap.");
+          setMsg(res.message || "Updated! Toggle Off → On to reload.");
         } else {
-          updateBtn.textContent = "↑ Güncelle";
-          setMsg("Hata: " + ((res && res.error) || "güncellenemedi"));
+          updateBtn.textContent = "↑ Update";
+          setMsg("Error: " + ((res && res.error) || "update failed"));
         }
       } catch (e) {
-        updateBtn.textContent = "↑ Güncelle";
-        setMsg("Güncelleme hatası");
+        updateBtn.textContent = "↑ Update";
+        setMsg("Update failed");
       } finally {
         updateBtn.disabled = false;
       }
       return;
     }
-    updateBtn.textContent = "Kontrol...";
+    updateBtn.textContent = "Checking...";
     try {
       const info = parseRes(await callTool("worker_app_check_update", {}));
       if (!info || !info.ok) {
-        updateBtn.textContent = "↑ Güncelleme";
-        setMsg("Kontrol hatası: " + ((info && info.error) || "bağlanılamadı"));
+        updateBtn.textContent = "↑ Updates";
+        setMsg("Check failed: " + ((info && info.error) || "unreachable"));
         return;
       }
       latestUpdate = info;
       if (info.update_available) {
-        updateBtn.textContent = `↑ v${info.latest} Kur`;
+        updateBtn.textContent = `↑ Install v${info.latest}`;
         updateBtn.classList.add("primary");
-        setMsg(`Yeni sürüm mevcut: v${info.latest} (kurmak için tekrar tıkla)`);
+        setMsg(`New version available: v${info.latest} (click again to install)`);
       } else {
-        updateBtn.textContent = "✓ Güncel";
-        setMsg(`Güncel sürüm kullanılıyor (v${info.current}).`);
-        setTimeout(() => { if (!latestUpdate || !latestUpdate.update_available) updateBtn.textContent = "↑ Güncelleme"; }, 3000);
+        updateBtn.textContent = "✓ Up to date";
+        setMsg(`You're on the latest version (v${info.current}).`);
+        setTimeout(() => { if (!latestUpdate || !latestUpdate.update_available) updateBtn.textContent = "↑ Updates"; }, 3000);
       }
     } catch (e) {
-      updateBtn.textContent = "↑ Güncelleme";
-      setMsg("Güncelleme kontrolü başarısız");
+      updateBtn.textContent = "↑ Updates";
+      setMsg("Update check failed");
     }
   };
 
   document.getElementById("toggleBtn").onclick = async () => {
     const next = !(current && current.enabled);
     render(parseRes(await callTool("worker_set_mode", { enabled: next })));
-    setMsg(next ? "llm-worker AKTİF" : "llm-worker PASİF");
+    setMsg(next ? "llm-worker ACTIVE" : "llm-worker DISABLED");
   };
 
   window.addEventListener("message", (ev) => {

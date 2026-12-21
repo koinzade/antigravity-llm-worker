@@ -2,11 +2,10 @@
 
 > **Save your Antigravity quota.** Keep planning, architecture, and verification in Antigravity — delegate heavy routine coding, patching, refactoring, summarization, classification, and review to **Local LLMs (Ollama, LM Studio)** or any **OpenAI-compatible API (OpenRouter, DeepSeek, OpenAI, Groq, Together)**.
 
-Türkçe dokümantasyon: [README.tr.md](./README.tr.md)
-
 ---
 
-## Features (v1.2.0)
+## Features (v1.3.0)
+- **Global English UI** — clean, English control panel, rules, and docs.
 - **Live visual side-pane dashboard** — 4 KPI cards, inline SVG donut & stacked bar charts, model share bars, Simple/Detail toggle, 3s auto-refresh, and in-panel GitHub update check.
 - **Zero dependencies** — pure Python 3.9+ stdlib (Windows, macOS, Linux).
 - **Multi-provider** — `openrouter`, `ollama`, `lmstudio`, `deepseek`, `openai`, `groq`, `together`, `custom`.
