@@ -2,6 +2,8 @@
 mcp_config.json
 skills/sidekick/config.json
 skills/sidekick/logs/
+skills/**/config.json
+skills/**/logs/
 *.jsonl
 *.bak
 .env
