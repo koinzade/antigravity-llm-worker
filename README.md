@@ -17,6 +17,9 @@
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-f0b44c?style=flat-square" alt="MIT License" />
   </a>
+  <a href="https://github.com/sponsors/koinzade">
+    <img src="https://img.shields.io/badge/sponsor-%E2%99%A5-ea4aaa?style=flat-square" alt="Sponsor" />
+  </a>
 </p>
 
 ---
@@ -142,3 +145,13 @@ You have two easy ways to update:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## Support
+
+If **LLM Worker** saved your Antigravity quota or sped up your workflow:
+
+- ⭐ **Star the repository** to help other developers discover it
+- ♥ **Sponsor development** via [GitHub Sponsors](https://github.com/sponsors/koinzade)
+- Share feedback, bug reports, or ideas in [Issues](https://github.com/koinzade/antigravity-llm-worker/issues)

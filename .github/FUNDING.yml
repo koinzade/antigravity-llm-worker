@@ -1,0 +1,8 @@
+# GitHub Sponsor button configuration for antigravity-llm-worker
+# Uncomment and fill in any additional platforms you want to enable.
+
+github: [koinzade]
+# buy_me_a_coffee: koinzade
+# ko_fi: koinzade
+# patreon: koinzade
+# custom: ["https://your-support-link.example"]
