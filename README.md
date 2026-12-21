@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/koinzade/antigravity-llm-worker/releases/latest">
-    <img src="https://img.shields.io/badge/release-v1.4.0-38d39f?style=flat-square" alt="Release v1.4.0" />
+    <img src="https://img.shields.io/badge/release-v1.4.1-38d39f?style=flat-square" alt="Release v1.4.1" />
   </a>
   <img src="https://img.shields.io/badge/dependencies-zero%20(Python%203.9%2B)-58a6ff?style=flat-square" alt="Zero dependencies" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square" alt="Cross-platform" />
