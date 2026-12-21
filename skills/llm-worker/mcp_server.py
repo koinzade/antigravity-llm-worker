@@ -216,21 +216,21 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   .ratio-in { background: var(--blue); height: 100%; transition: width 0.45s ease; }
   .ratio-out { background: var(--accent); height: 100%; transition: width 0.45s ease; }
   .charts-grid {
-    display: grid; grid-template-columns: minmax(150px, 190px) 1fr; gap: 8px;
+    display: grid; grid-template-columns: minmax(210px, 240px) 1fr; gap: 8px;
   }
-  @media (max-width: 480px) {
+  @media (max-width: 520px) {
     .charts-grid { grid-template-columns: 1fr; }
   }
   .viz-box {
     background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
   }
   .viz-title {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
     font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-weight: 700;
   }
   .donut-wrap { display: flex; align-items: center; gap: 10px; }
-  .donut-svg { width: 84px; height: 84px; flex-shrink: 0; }
+  .donut-svg { width: 76px; height: 76px; flex-shrink: 0; }
   .legend { display: grid; gap: 5px; font-size: 10.5px; flex: 1; }
   .leg-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .leg-l { display: flex; align-items: center; gap: 5px; color: var(--muted); }

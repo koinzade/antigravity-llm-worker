@@ -1,100 +1,119 @@
-# antigravity-llm-worker
+<p align="center">
+  <img src="assets/logo.svg" alt="LLM Worker Logo" width="76" />
+</p>
 
-> **Save your Antigravity quota.** Keep planning, architecture, and verification in Antigravity — delegate heavy routine coding, patching, refactoring, summarization, classification, and review to **Local LLMs (Ollama, LM Studio)** or any **OpenAI-compatible API (OpenRouter, DeepSeek, OpenAI, Groq, Together)**.
+<h1 align="center">LLM Worker for Antigravity</h1>
+
+<p align="center">
+  <strong>Save your Antigravity quota by delegating routine coding, patching, summaries, and reviews to Local LLMs or any OpenAI-compatible API — with a live visual control panel built right into the side pane.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/koinzade/antigravity-llm-worker/releases/latest">
+    <img src="https://img.shields.io/badge/release-v1.3.0-38d39f?style=flat-square" alt="Release v1.3.0" />
+  </a>
+  <img src="https://img.shields.io/badge/dependencies-zero%20(Python%203.9%2B)-58a6ff?style=flat-square" alt="Zero dependencies" />
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square" alt="Cross-platform" />
+</p>
 
 ---
 
-## Features (v1.3.0)
-- **Global English UI** — clean, English control panel, rules, and docs.
-- **Live visual side-pane dashboard** — 4 KPI cards, inline SVG donut & stacked bar charts, model share bars, Simple/Detail toggle, 3s auto-refresh, and in-panel GitHub update check.
-- **Zero dependencies** — pure Python 3.9+ stdlib (Windows, macOS, Linux).
-- **Multi-provider** — `openrouter`, `ollama`, `lmstudio`, `deepseek`, `openai`, `groq`, `together`, `custom`.
-- **Multi-model profiles** — `coder`, `fast`, `reasoner`, `local` (override anytime with `--model`).
-- **Automatic fallback chain** — e.g. `ollama` → `openrouter` with `--fallback`.
-- **Search/Replace patch mode (`--patch`)** — edit huge files with tiny token cost and zero truncation.
-- **Live SSE streaming (`--stream`)** — watch long outputs arrive token by token.
-- **Parallel batch mode (`--batch`)** — execute independent jobs concurrently (`--workers N`).
-- **Optional MCP Server (`mcp_server.py`)** — zero-dependency stdio MCP tools (`worker_status`, `worker_set_mode`, `worker_ask`, `worker_edit`).
-- **Easy Management** — `--menu` interactive wizard, `--enable` / `--disable`, `--status`, `--set-default-profile`, `--set-model`.
-- **Reasoning model support** — `--reasoning-effort none|low|medium|high` + `--max-tokens` + truncation warning.
-- **Usage & cost tracking (`--stats`)** — local JSONL log in user directory.
-- **No secrets in repo** — API keys are read strictly from environment variables.
+## What Is LLM Worker?
+
+**LLM Worker** turns Antigravity into a smart **lead engineer + fast worker** team.
+
+- **Antigravity** stays in charge of planning, architecture, critical reasoning, and final verification.
+- **LLM Worker** handles the heavy, repetitive work — writing boilerplate, editing files, applying patches, summarizing logs, classifying text, brainstorming, and doing independent code reviews — using **your own Local LLM** (Ollama, LM Studio) or **low-cost OpenAI-compatible APIs** (OpenRouter, DeepSeek, OpenAI, Groq, Together).
+- Every task, token count, speed (`tok/s`), and cost is tracked in real time inside Antigravity's built-in **side-pane dashboard**.
+
+> **Result:** Faster iterations, lower quota burn, full control over which model does what, and zero external Python dependencies.
+
+---
+
+## Screenshots
+
+### Detailed View — Live Charts, Model Breakdown & Task Log
+Track every single call with 4 KPI cards, an **Input / Output donut chart**, a **stacked task token bar chart** (hover any bar for details), **per-model share bars**, and a complete **Recent Tasks** table.
+
+![LLM Worker Detail View](assets/dashboard-detail.png)
+
+### Simple View — Clean Overview & Quick Controls
+Toggle to **Simple** anytime for a compact summary while managing providers, switching active profiles, toggling **ACTIVE / DISABLED**, or checking for updates.
+
+![LLM Worker Simple View](assets/dashboard-simple.png)
+
+---
+
+## Key Features
+
+- **Built-in Live Side-Pane Dashboard**
+  - Auto-refreshes every 3 seconds (`● Live`) plus a manual **↻ Refresh** button.
+  - **Simple / Detail** view toggle (saved in `localStorage`).
+  - Inline SVG charts — no CDNs, no Node build step, works offline.
+- **In-Panel GitHub Update Checker**
+  - Click **↑ Updates** directly inside the panel to check the latest GitHub release and install updates in one click.
+  - Automatically **preserves** your personal `config.json`, `mcp_config.json`, and `logs/` usage history.
+- **Zero Dependencies**
+  - Pure Python 3.9+ standard library (`urllib`, `json`, `zipfile`, `threading`).
+- **Multi-Provider & Model Profiles**
+  - Supports **OpenRouter**, **Ollama (Local)**, **LM Studio (Local)**, **DeepSeek**, **OpenAI**, **Groq**, **Together AI**, or any custom OpenAI-compatible endpoint.
+  - Switch between named profiles (`deepseek`, `local`, `fast`, etc.) or test connectivity directly from the panel.
+- **Smart Delegation & Safety**
+  - Search/Replace patch mode (`--patch`) for token-efficient edits on large files.
+  - Parallel batch execution (`--batch`) and live SSE streaming (`--stream`).
+  - API keys are read **strictly from environment variables** — never stored in this repo.
+  - Antigravity independently reviews and verifies every worker output before accepting it.
+
+---
 
 ## Quick Install
 
-### Windows (PowerShell)
+### 1. Clone into Antigravity's plugins folder
+
+**Windows (PowerShell):**
 ```powershell
-git clone https://github.com/koinzade/antigravity-llm-worker.git
-cd antigravity-llm-worker
-.\scripts\install.ps1 -Lang en   # or -Lang tr
+git clone https://github.com/koinzade/antigravity-llm-worker.git "$env:USERPROFILE\.gemini\config\plugins\llm-worker"
 ```
 
-### macOS / Linux
+**macOS / Linux:**
 ```bash
-git clone https://github.com/koinzade/antigravity-llm-worker.git
-cd antigravity-llm-worker
-bash ./scripts/install.sh --lang en   # or --lang tr
+git clone https://github.com/koinzade/antigravity-llm-worker.git ~/.gemini/config/plugins/llm-worker
 ```
 
-## Manage, Switch Models, Enable / Disable (No JSON Editing!)
+### 2. Configure `mcp_config.json`
 
-```bash
-# Interactive management wizard
-python ~/.gemini/config/skills/llm-worker/worker.py --menu
+Copy `mcp_config.example.json` to `mcp_config.json` inside the plugin folder and replace `<USER_HOME>` with your actual home directory path (e.g. `C:/Users/YourName` or `/home/yourname`).
 
-# Instant on/off switch
-python ~/.gemini/config/skills/llm-worker/worker.py --status
-python ~/.gemini/config/skills/llm-worker/worker.py --disable   # Antigravity handles everything directly
-python ~/.gemini/config/skills/llm-worker/worker.py --enable
+### 3. Enable & Set Your API Key (if using a cloud provider)
 
-# Switch default profile or model
-python ~/.gemini/config/skills/llm-worker/worker.py --set-default-profile local
-python ~/.gemini/config/skills/llm-worker/worker.py --set-model openrouter deepseek/deepseek-v4.1-flash-1214
+Set your provider's API key as an environment variable (for example `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY`). Local providers like **Ollama** and **LM Studio** work without a key.
 
-# Discover real model IDs on your provider
-python ~/.gemini/config/skills/llm-worker/worker.py --discover-models qwen
-```
+Then enable **LLM Worker** in Antigravity's **Plugins Manager** and open the side-pane dashboard to add your provider and active profile.
 
-## Usage Examples
+---
 
-```bash
-# Token-saving SEARCH/REPLACE patch on large files
-python ~/.gemini/config/skills/llm-worker/worker.py \
-  --profile coder --fallback --patch --backup \
-  --file app.py --write app.py \
-  --prompt "Add negative value validation in calculate_total()."
+## Updating
 
-# Live streaming output
-python ~/.gemini/config/skills/llm-worker/worker.py \
-  --profile coder --stream --prompt "Write a concise Python retry decorator."
+You have two easy ways to update:
 
-# Parallel batch jobs
-python ~/.gemini/config/skills/llm-worker/worker.py \
-  --batch examples/batch-example.json --workers 4
+1. **From inside Antigravity:** Open the **LLM Worker** panel, click **↑ Updates**, then click **Install vX.Y.Z**. Your `config.json`, `mcp_config.json`, and `logs/` are preserved automatically. Toggle the plugin **Off → On** to reload.
+2. **With Git:**
+   ```bash
+   cd ~/.gemini/config/plugins/llm-worker
+   git pull
+   ```
 
-# Cost & token stats
-python ~/.gemini/config/skills/llm-worker/worker.py --stats
-```
+---
 
-## Optional MCP Server (`mcp_config.json`)
-Add this to `~/.gemini/config/mcp_config.json` to expose native tools in every chat:
-```json
-{
-  "mcpServers": {
-    "llm-worker": {
-      "command": "python",
-      "args": ["C:/Users/<YOU>/.gemini/config/skills/llm-worker/mcp_server.py"]
-    }
-  }
-}
-```
+## Included Files
 
-## Tests & Uninstall
-```bash
-python -m unittest discover -s tests -v
-```
-- Windows: `.\scripts\uninstall.ps1`
-- macOS / Linux: `bash ./scripts/uninstall.sh`
-
-## License
-[MIT](./LICENSE)
+| Path | Purpose |
+| :--- | :--- |
+| `plugin.json` | Antigravity plugin manifest & metadata |
+| `rules/AGENTS.md` | Automatic delegation & verification rules |
+| `skills/llm-worker/SKILL.md` | Skill guide for CLI & MCP usage |
+| `skills/llm-worker/worker.py` | Core zero-dependency LLM worker CLI |
+| `skills/llm-worker/dashboard.py` | Stats aggregation & provider health checks |
+| `skills/llm-worker/mcp_server.py` | MCP server + live visual side-pane UI |
+| `mcp_config.example.json` | Portable template for MCP server config |
+| `assets/` | Logo and dashboard screenshots |
