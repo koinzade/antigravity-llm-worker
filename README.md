@@ -30,13 +30,17 @@ Just open the web panel — **all settings load automatically**, and the termina
 - **Windows:** Double-click **`Launch Dashboard.bat`**
 - **macOS / Linux:** Run `./launch-dashboard.sh`
 
-Inside the web panel, open **Platform Integrations** and **connect Antigravity, Claude Code, or OpenAI Codex with 1 click**. No manual JSON editing, no command-line setup required.
-
 <p align="center">
-  <img src="assets/dashboard-simple.png" width="78%" alt="Sidekick Web Panel — Simple View" />
+  <img src="assets/web-dashboard-full.png" width="90%" alt="Sidekick Web Dashboard" />
 </p>
 
-*(In Antigravity, Sidekick also opens as a built-in side pane — just ask **"Open the Sidekick control panel"**.)*
+### 1-Click Setup for Antigravity, Claude Code & Codex
+
+Scroll to **Platform Integrations** in the web panel and connect **Antigravity**, **Claude Code**, or **OpenAI Codex** with a single click. No manual JSON editing, no CLI required.
+
+<p align="center">
+  <img src="assets/web-integrations.png" width="90%" alt="1-Click Platform Integrations" />
+</p>
 
 ---
 
@@ -50,24 +54,49 @@ Inside the web panel, open **Platform Integrations** and **connect Antigravity, 
 
 ---
 
-## Adding Models & Thinking Modes
+## Adding Models & Switching Anytime
 
-1. In the panel, open **1. Providers** → **`+ Add Provider`**.
-2. Enter your **Base URL** (and **API Key** directly, or an env variable name — both work). Available models are fetched automatically.
-3. Click **`Save`**, then click the model under **2. Active Model** to activate it.
+Open **1. Providers** → **`+ Add Provider`**. Paste your **Base URL** (and **API Key** directly, or an env variable name — both work). Sidekick automatically fetches available models and selects the model if only one is exposed. Set a custom **`Timeout (s)`** if your local GPU unloads models when idle.
 
-At the top of the panel, pick your **Reasoning / Thinking Effort**:
-- **`Auto`** *(default)* — lets your main agent or Sidekick pick the right thinking level for each task.
-- **`Off` / `Low` / `Medium` / `High` / `Max`** — forces that level across every connected model.
+<p align="center">
+  <img src="assets/web-providers.png" width="90%" alt="Add Provider with Auto Model Fetch" />
+</p>
+
+Click any card under **2. Active Model** to switch your active model instantly:
+
+<p align="center">
+  <img src="assets/web-active-model.png" width="90%" alt="Active Model Selector" />
+</p>
 
 ---
 
-## Speed, Usage & Cost Tracking
+## Reasoning / Thinking Modes
 
-See every delegated task, token count, **real decode speed (`t/s`)**, and **actual API spending** at a glance — with CSV export and 1-click **`↑ Updates`** right in the header.
+Choose how Sidekick handles thinking across every connected model right from the top bar:
+
+- **`Auto`** *(default)* — lets your main agent or Sidekick pick the right thinking level for each task.
+- **`Off` / `Low` / `Medium` / `High` / `Max`** — forces that level globally across all models.
 
 <p align="center">
-  <img src="assets/dashboard-detail.png" width="85%" alt="Sidekick Detail View — Tasks, Speed, and Spending" />
+  <img src="assets/web-reasoning.png" width="90%" alt="Reasoning and Thinking Effort Selector" />
+</p>
+
+---
+
+## Antigravity Built-in Side Pane
+
+In **Antigravity**, Sidekick also runs as a native side pane — just ask **"Open the Sidekick control panel"**. You get the same live controls (**Reasoning**, **Providers**, **Active Model**, **`↑ Updates`**) plus real-time charts, token breakdown, and spending.
+
+<p align="center">
+  <img src="assets/antigravity-detail.png" width="70%" alt="Sidekick Antigravity Side Pane" />
+</p>
+
+### Accurate Speed & Real Spending
+
+Local models show **`FREE`** so they never mix into your real cloud spend. When a server reports `timings.predicted_per_second`, Sidekick displays the true decode speed (`t/s`) instead of skewing it with cold-start VRAM warmup time.
+
+<p align="center">
+  <img src="assets/antigravity-recent.png" width="78%" alt="Recent Tasks with Real Decode Speed and FREE Badge" />
 </p>
 
 ---
