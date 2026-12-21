@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL_DIR = ROOT / "skills" / "llm-worker"
+SKILL_DIR = ROOT / "skills" / "sidekick"
 sys.path.insert(0, str(SKILL_DIR))
 
 import integrations  # noqa: E402
@@ -36,12 +36,12 @@ class TestIntegrations(unittest.TestCase):
             data = json.loads(cfg.read_text(encoding="utf-8"))
             self.assertEqual(data["theme"], "dark")
             self.assertIn("other-tool", data["mcpServers"])
-            self.assertIn("llm-worker", data["mcpServers"])
-            self.assertEqual(data["mcpServers"]["llm-worker"]["env"]["LLM_WORKER_HOST"], "claude")
-            self.assertTrue((home / ".claude" / "skills" / "llm-worker" / "SKILL.md").exists())
+            self.assertIn("sidekick", data["mcpServers"])
+            self.assertEqual(data["mcpServers"]["sidekick"]["env"]["SIDEKICK_HOST"], "claude")
+            self.assertTrue((home / ".claude" / "skills" / "sidekick" / "SKILL.md").exists())
             rules_text = rules_file.read_text(encoding="utf-8")
             self.assertIn("# My Personal Rules", rules_text)
-            self.assertIn("<!-- llm-worker:start -->", rules_text)
+            self.assertIn("<!-- sidekick:start -->", rules_text)
 
             status_after = {i["id"]: i for i in integrations.get_integrations_status(home)}
             self.assertTrue(status_after["claude"]["connected"])
@@ -52,11 +52,11 @@ class TestIntegrations(unittest.TestCase):
             self.assertTrue(rem["ok"])
             data_after = json.loads(cfg.read_text(encoding="utf-8"))
             self.assertIn("other-tool", data_after["mcpServers"])
-            self.assertNotIn("llm-worker", data_after["mcpServers"])
-            self.assertFalse((home / ".claude" / "skills" / "llm-worker" / "SKILL.md").exists())
+            self.assertNotIn("sidekick", data_after["mcpServers"])
+            self.assertFalse((home / ".claude" / "skills" / "sidekick" / "SKILL.md").exists())
             rules_after = rules_file.read_text(encoding="utf-8")
             self.assertIn("# My Personal Rules", rules_after)
-            self.assertNotIn("<!-- llm-worker:start -->", rules_after)
+            self.assertNotIn("<!-- sidekick:start -->", rules_after)
 
     def test_codex_install_preserves_existing_toml_and_removes_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,12 +75,12 @@ class TestIntegrations(unittest.TestCase):
             text = cfg.read_text(encoding="utf-8")
             self.assertIn('model = "o4-mini"', text)
             self.assertIn("[mcp_servers.other]", text)
-            self.assertIn("[mcp_servers.llm-worker]", text)
-            self.assertIn('LLM_WORKER_HOST = "codex"', text)
-            self.assertTrue((home / ".agents" / "skills" / "llm-worker" / "SKILL.md").exists())
+            self.assertIn("[mcp_servers.sidekick]", text)
+            self.assertIn('SIDEKICK_HOST = "codex"', text)
+            self.assertTrue((home / ".agents" / "skills" / "sidekick" / "SKILL.md").exists())
             agents_file = codex_dir / "AGENTS.md"
             self.assertTrue(agents_file.exists())
-            self.assertIn("<!-- llm-worker:start -->", agents_file.read_text(encoding="utf-8"))
+            self.assertIn("<!-- sidekick:start -->", agents_file.read_text(encoding="utf-8"))
 
             status_after = {i["id"]: i for i in integrations.get_integrations_status(home)}
             self.assertTrue(status_after["codex"]["connected"])
@@ -91,8 +91,8 @@ class TestIntegrations(unittest.TestCase):
             cleaned = cfg.read_text(encoding="utf-8")
             self.assertIn('model = "o4-mini"', cleaned)
             self.assertIn("[mcp_servers.other]", cleaned)
-            self.assertNotIn("[mcp_servers.llm-worker]", cleaned)
-            self.assertFalse((home / ".agents" / "skills" / "llm-worker" / "SKILL.md").exists())
+            self.assertNotIn("[mcp_servers.sidekick]", cleaned)
+            self.assertFalse((home / ".agents" / "skills" / "sidekick" / "SKILL.md").exists())
             self.assertFalse(agents_file.exists())
 
     def test_antigravity_install_and_remove(self) -> None:
@@ -110,8 +110,8 @@ class TestIntegrations(unittest.TestCase):
 
     def test_marketplace_and_launchers_exist(self) -> None:
         mkt = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
-        self.assertEqual(mkt["name"], "llm-worker")
-        self.assertEqual(mkt["plugins"][0]["name"], "llm-worker")
+        self.assertEqual(mkt["name"], "sidekick")
+        self.assertEqual(mkt["plugins"][0]["name"], "sidekick")
         self.assertTrue((ROOT / "Launch Dashboard.bat").exists())
         self.assertTrue((ROOT / "launch-dashboard.sh").exists())
 

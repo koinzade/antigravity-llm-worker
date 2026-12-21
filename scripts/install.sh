@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Safe macOS / Linux installer & updater for llm-worker (Antigravity, Claude Code, OpenAI Codex)
+# Safe macOS / Linux installer & updater for sidekick (Antigravity, Claude Code, OpenAI Codex)
 # Preserves existing config.json, mcp_config.json, config.toml entries, and logs/.
 # Usage:
 #   ./install.sh                       # Default: Antigravity
@@ -8,7 +8,7 @@
 #   ./install.sh --target all          # Install/update all three
 set -euo pipefail
 
-REPO_URL="https://github.com/koinzade/antigravity-llm-worker.git"
+REPO_URL="https://github.com/koinzade/sidekick.git"
 TARGET="antigravity"
 
 while [ "$#" -gt 0 ]; do
@@ -27,17 +27,17 @@ done
 sync_repo() {
   local dest="$1"
   if [ -d "${dest}/.git" ]; then
-    echo "Updating existing LLM Worker in ${dest}..."
+    echo "Updating existing Sidekick in ${dest}..."
     git -C "${dest}" pull --ff-only
   else
-    echo "Installing LLM Worker into ${dest}..."
+    echo "Installing Sidekick into ${dest}..."
     mkdir -p "$(dirname "${dest}")"
     git clone "${REPO_URL}" "${dest}"
   fi
 }
 
 install_antigravity() {
-  local plugin_dir="${HOME}/.gemini/config/plugins/llm-worker"
+  local plugin_dir="${HOME}/.gemini/config/plugins/sidekick"
   sync_repo "${plugin_dir}"
 
   local mcp_path="${plugin_dir}/mcp_config.json"
@@ -47,11 +47,11 @@ install_antigravity() {
   else
     echo "Preserved existing ${mcp_path}"
   fi
-  echo "Antigravity ready! Enable 'LLM Worker' in Plugins Manager (or toggle Off -> On to reload)."
+  echo "Antigravity ready! Enable 'Sidekick' in Plugins Manager (or toggle Off -> On to reload)."
 }
 
 install_claude() {
-  local plugin_dir="${HOME}/.claude/plugins/llm-worker"
+  local plugin_dir="${HOME}/.claude/plugins/sidekick"
   sync_repo "${plugin_dir}"
   echo "Claude Code plugin ready at ${plugin_dir}"
   echo "  Load with: claude --plugin-dir \"${plugin_dir}\""
@@ -59,30 +59,30 @@ install_claude() {
 }
 
 install_codex() {
-  local skill_dir="${HOME}/.agents/skills/llm-worker"
+  local skill_dir="${HOME}/.agents/skills/sidekick"
   sync_repo "${skill_dir}"
 
   local codex_dir="${HOME}/.codex"
   local codex_cfg="${codex_dir}/config.toml"
   mkdir -p "${codex_dir}"
 
-  if [ -f "${codex_cfg}" ] && grep -q '\[mcp_servers\.llm-worker\]' "${codex_cfg}"; then
-    echo "Preserved existing [mcp_servers.llm-worker] in ${codex_cfg}"
+  if [ -f "${codex_cfg}" ] && grep -q '\[mcp_servers\.sidekick\]' "${codex_cfg}"; then
+    echo "Preserved existing [mcp_servers.sidekick] in ${codex_cfg}"
   else
     cat >> "${codex_cfg}" <<EOF
 
-[mcp_servers.llm-worker]
+[mcp_servers.sidekick]
 command = "python3"
-args = ["${skill_dir}/skills/llm-worker/mcp_server.py"]
+args = ["${skill_dir}/skills/sidekick/mcp_server.py"]
 startup_timeout_sec = 15
 tool_timeout_sec = 180
 
-[mcp_servers.llm-worker.env]
+[mcp_servers.sidekick.env]
 PYTHONUTF8 = "1"
 PYTHONIOENCODING = "utf-8"
-LLM_WORKER_HOST = "codex"
+SIDEKICK_HOST = "codex"
 EOF
-    echo "Added [mcp_servers.llm-worker] to ${codex_cfg}"
+    echo "Added [mcp_servers.sidekick] to ${codex_cfg}"
   fi
   echo "OpenAI Codex ready! Skill installed at ${skill_dir}"
 }

@@ -1,9 +1,9 @@
 ## Sidekick Delegation Rules (Claude Code)
-- **Sidekick** (MCP server name: `llm-worker`) is the multi-model worker for delegating routine tasks. When the user says **Sidekick** or invokes `/sidekick`, use the `llm-worker` MCP tools (`worker_ask`, `worker_edit`, `worker_dashboard`, `worker_status`, `worker_set_mode`).
-- Delegate medium/large routine coding, new files/functions, multi-file refactoring, test writing, summarization, classification, brainstorming, data processing, and independent code review to `worker_ask` / `worker_edit`.
+- **Sidekick** (MCP server name: `sidekick`) is the multi-model worker for delegating routine tasks. When the user says **Sidekick** or invokes `/sidekick`, use the `sidekick` MCP tools (`sidekick_ask`, `sidekick_edit`, `sidekick_dashboard`, `sidekick_status`, `sidekick_set_mode`).
+- Delegate medium/large routine coding, new files/functions, multi-file refactoring, test writing, summarization, classification, brainstorming, data processing, and independent code review to `sidekick_ask` / `sidekick_edit`.
 - Handle trivial edits (<10 lines, single-line tweaks, tiny renames) yourself — delegating tiny changes costs more tokens and latency than doing them directly.
-- For existing files over ~80 lines, always call `worker_edit` with `patch: true` (SEARCH/REPLACE) instead of rewriting the whole file.
-- Use the active model and reasoning effort (`auto`) configured in the Sidekick control panel (`worker_dashboard` opens the local web panel); if unconfigured, fall back to the default provider/model.
+- For existing files over ~80 lines, always call `sidekick_edit` with `patch: true` (SEARCH/REPLACE) instead of rewriting the whole file.
+- Use the active model and reasoning effort (`auto`) configured in the Sidekick control panel (`sidekick_dashboard` opens the local web panel); if unconfigured, fall back to the default provider/model.
 - Keep responsibility for planning, critical reasoning, architectural decisions, and final output quality.
 - Independently verify every worker output before accepting it (diff review, syntax/build/test checks).
 - Run independent subtasks in parallel when supported and beneficial.

@@ -1,14 +1,14 @@
 {
   "mcpServers": {
-    "llm-worker": {
+    "sidekick": {
       "command": "python",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/skills/llm-worker/mcp_server.py"
+        "${CLAUDE_PLUGIN_ROOT}/skills/sidekick/mcp_server.py"
       ],
       "env": {
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
-        "LLM_WORKER_HOST": "claude"
+        "SIDEKICK_HOST": "claude"
       }
     }
   }

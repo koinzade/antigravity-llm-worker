@@ -1,9 +1,9 @@
 @echo off
-title LLM Worker Dashboard
+title Sidekick Dashboard
 cd /d "%~dp0"
 where pythonw >nul 2>nul
 if %errorlevel% equ 0 (
-  start "" pythonw "skills\llm-worker\dashboard.py"
+  start "" pythonw "skills\sidekick\dashboard.py"
   exit /b 0
 )
 where python >nul 2>nul
@@ -12,5 +12,5 @@ if %errorlevel% neq 0 (
   pause
   exit /b 1
 )
-start "" /min python "skills\llm-worker\dashboard.py"
+start "" /min python "skills\sidekick\dashboard.py"
 exit /b 0

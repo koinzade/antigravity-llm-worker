@@ -7,40 +7,40 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL_DIR = ROOT / "skills" / "llm-worker"
+SKILL_DIR = ROOT / "skills" / "sidekick"
 sys.path.insert(0, str(SKILL_DIR))
 
 import dashboard  # noqa: E402
 import mcp_server  # noqa: E402
 
 CORE_TOOL_NAMES = [
-    "worker_dashboard",
-    "worker_status",
-    "worker_set_mode",
-    "worker_ask",
-    "worker_edit",
+    "sidekick_dashboard",
+    "sidekick_status",
+    "sidekick_set_mode",
+    "sidekick_ask",
+    "sidekick_edit",
 ]
 
 
 class TestMultiHostMcp(unittest.TestCase):
     def setUp(self) -> None:
-        self._orig_host = os.environ.get("LLM_WORKER_HOST")
-        self._orig_no_browser = os.environ.get("LLM_WORKER_NO_BROWSER")
+        self._orig_host = os.environ.get("SIDEKICK_HOST")
+        self._orig_no_browser = os.environ.get("SIDEKICK_NO_BROWSER")
         self._orig_detected = mcp_server._DETECTED_HOST
-        os.environ["LLM_WORKER_NO_BROWSER"] = "1"
+        os.environ["SIDEKICK_NO_BROWSER"] = "1"
         mcp_server._DETECTED_HOST = None
 
     def tearDown(self) -> None:
         dashboard.stop_background_server()
         mcp_server._DETECTED_HOST = self._orig_detected
         if self._orig_host is None:
-            os.environ.pop("LLM_WORKER_HOST", None)
+            os.environ.pop("SIDEKICK_HOST", None)
         else:
-            os.environ["LLM_WORKER_HOST"] = self._orig_host
+            os.environ["SIDEKICK_HOST"] = self._orig_host
         if self._orig_no_browser is None:
-            os.environ.pop("LLM_WORKER_NO_BROWSER", None)
+            os.environ.pop("SIDEKICK_NO_BROWSER", None)
         else:
-            os.environ["LLM_WORKER_NO_BROWSER"] = self._orig_no_browser
+            os.environ["SIDEKICK_NO_BROWSER"] = self._orig_no_browser
 
     def test_host_auto_detection(self) -> None:
         self.assertEqual(mcp_server._detect_host_from_client_info({"name": "claude-code"}), "claude")
@@ -49,18 +49,18 @@ class TestMultiHostMcp(unittest.TestCase):
         self.assertEqual(mcp_server._detect_host_from_client_info({"name": "some-other-client"}), "generic")
 
     def test_antigravity_exposes_all_tools(self) -> None:
-        os.environ["LLM_WORKER_HOST"] = "antigravity"
+        os.environ["SIDEKICK_HOST"] = "antigravity"
         tools = mcp_server._get_visible_tools()
         names = [t["name"] for t in tools]
         for core in CORE_TOOL_NAMES:
             self.assertIn(core, names)
-        self.assertIn("worker_app_save_provider", names)
+        self.assertIn("sidekick_app_save_provider", names)
         self.assertGreater(len(tools), len(CORE_TOOL_NAMES))
 
     def test_claude_and_codex_hide_app_only_tools(self) -> None:
         for host in ("claude", "codex"):
             with self.subTest(host=host):
-                os.environ["LLM_WORKER_HOST"] = host
+                os.environ["SIDEKICK_HOST"] = host
                 tools = mcp_server._get_visible_tools()
                 names = [t["name"] for t in tools]
                 self.assertEqual(names, CORE_TOOL_NAMES)
@@ -69,8 +69,8 @@ class TestMultiHostMcp(unittest.TestCase):
                 self.assertIn("open_browser", dash_tool["inputSchema"]["properties"])
 
     def test_dashboard_starts_local_web_server_for_claude_and_codex(self) -> None:
-        os.environ["LLM_WORKER_HOST"] = "claude"
-        res1 = mcp_server.handle_tool_call("worker_dashboard", {"open_browser": False})
+        os.environ["SIDEKICK_HOST"] = "claude"
+        res1 = mcp_server.handle_tool_call("sidekick_dashboard", {"open_browser": False})
         self.assertFalse(res1["isError"])
         url = res1["structuredContent"]["dashboard_url"]
         self.assertTrue(url.startswith("http://127.0.0.1:"))
@@ -88,14 +88,14 @@ class TestMultiHostMcp(unittest.TestCase):
             self.assertIn("enabled", payload)
 
         # Second call reuses the same running server
-        res2 = mcp_server.handle_tool_call("worker_dashboard", {"open_browser": False})
+        res2 = mcp_server.handle_tool_call("sidekick_dashboard", {"open_browser": False})
         self.assertEqual(res2["structuredContent"]["dashboard_url"], url)
 
     def test_stdio_mcp_subprocess_for_codex(self) -> None:
         env = dict(os.environ)
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
-        env["LLM_WORKER_HOST"] = "auto"
+        env["SIDEKICK_HOST"] = "auto"
 
         messages = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "codex-cli"}}},
@@ -120,27 +120,27 @@ class TestMultiHostMcp(unittest.TestCase):
 
     def test_adapter_manifests_valid(self) -> None:
         claude_manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(claude_manifest["name"], "llm-worker")
+        self.assertEqual(claude_manifest["name"], "sidekick")
         self.assertEqual(claude_manifest["mcpServers"], "./.mcp.json")
 
         claude_mcp = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
-        srv = claude_mcp["mcpServers"]["llm-worker"]
+        srv = claude_mcp["mcpServers"]["sidekick"]
         self.assertIn("${CLAUDE_PLUGIN_ROOT}", srv["args"][0])
-        self.assertEqual(srv["env"]["LLM_WORKER_HOST"], "claude")
+        self.assertEqual(srv["env"]["SIDEKICK_HOST"], "claude")
 
         codex_toml = (ROOT / "adapters" / "codex" / "config.toml.example").read_text(encoding="utf-8")
         try:
             import tomllib  # Python 3.11+
             parsed = tomllib.loads(codex_toml)
-            self.assertIn("llm-worker", parsed["mcp_servers"])
-            self.assertEqual(parsed["mcp_servers"]["llm-worker"]["env"]["LLM_WORKER_HOST"], "codex")
+            self.assertIn("sidekick", parsed["mcp_servers"])
+            self.assertEqual(parsed["mcp_servers"]["sidekick"]["env"]["SIDEKICK_HOST"], "codex")
         except ImportError:
-            self.assertIn("[mcp_servers.llm-worker]", codex_toml)
+            self.assertIn("[mcp_servers.sidekick]", codex_toml)
 
-    def test_worker_edit_patch_hint_and_error_guidance(self) -> None:
-        os.environ["LLM_WORKER_HOST"] = "claude"
+    def test_sidekick_edit_patch_hint_and_error_guidance(self) -> None:
+        os.environ["SIDEKICK_HOST"] = "claude"
         tools = {t["name"]: t for t in mcp_server._get_visible_tools()}
-        self.assertIn("patch=true", tools["worker_edit"]["description"])
+        self.assertIn("patch=true", tools["sidekick_edit"]["description"])
         self.assertIn("complete this task directly", mcp_server._format_worker_error({"enabled": False}, "disabled"))
         self.assertIn("Retry at most once", mcp_server._format_worker_error({"enabled": True}, "timeout"))
 

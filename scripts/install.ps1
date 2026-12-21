@@ -1,4 +1,4 @@
-# Safe Windows installer / updater for llm-worker (Antigravity, Claude Code, OpenAI Codex)
+# Safe Windows installer / updater for sidekick (Antigravity, Claude Code, OpenAI Codex)
 # Preserves existing config.json, mcp_config.json, config.toml entries, and logs/.
 # Usage:
 #   .\install.ps1                     # Default: Antigravity
@@ -11,22 +11,22 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RepoUrl = "https://github.com/koinzade/antigravity-llm-worker.git"
+$RepoUrl = "https://github.com/koinzade/sidekick.git"
 
 function Sync-Repo([string]$DestDir) {
     if (Test-Path (Join-Path $DestDir ".git")) {
-        Write-Host "Updating existing LLM Worker in $DestDir..." -ForegroundColor Cyan
+        Write-Host "Updating existing Sidekick in $DestDir..." -ForegroundColor Cyan
         Push-Location $DestDir
         try { git pull --ff-only } finally { Pop-Location }
     } else {
-        Write-Host "Installing LLM Worker into $DestDir..." -ForegroundColor Cyan
+        Write-Host "Installing Sidekick into $DestDir..." -ForegroundColor Cyan
         New-Item -ItemType Directory -Force -Path (Split-Path $DestDir) | Out-Null
         git clone $RepoUrl $DestDir
     }
 }
 
 function Install-Antigravity {
-    $PluginDir = Join-Path $env:USERPROFILE ".gemini\config\plugins\llm-worker"
+    $PluginDir = Join-Path $env:USERPROFILE ".gemini\config\plugins\sidekick"
     Sync-Repo $PluginDir
 
     $McpPath = Join-Path $PluginDir "mcp_config.json"
@@ -39,11 +39,11 @@ function Install-Antigravity {
     } else {
         Write-Host "Preserved existing $McpPath" -ForegroundColor Yellow
     }
-    Write-Host "Antigravity ready! Enable 'LLM Worker' in Plugins Manager (or toggle Off -> On to reload)." -ForegroundColor Green
+    Write-Host "Antigravity ready! Enable 'Sidekick' in Plugins Manager (or toggle Off -> On to reload)." -ForegroundColor Green
 }
 
 function Install-Claude {
-    $PluginDir = Join-Path $env:USERPROFILE ".claude\plugins\llm-worker"
+    $PluginDir = Join-Path $env:USERPROFILE ".claude\plugins\sidekick"
     Sync-Repo $PluginDir
     Write-Host "Claude Code plugin ready at $PluginDir" -ForegroundColor Green
     Write-Host "  Load with: claude --plugin-dir `"$PluginDir`"" -ForegroundColor Gray
@@ -51,7 +51,7 @@ function Install-Claude {
 }
 
 function Install-Codex {
-    $SkillDir = Join-Path $env:USERPROFILE ".agents\skills\llm-worker"
+    $SkillDir = Join-Path $env:USERPROFILE ".agents\skills\sidekick"
     Sync-Repo $SkillDir
 
     $CodexDir = Join-Path $env:USERPROFILE ".codex"
@@ -61,24 +61,24 @@ function Install-Codex {
     $InstallFwd = $SkillDir -replace "\\", "/"
     $Existing = if (Test-Path $CodexCfg) { Get-Content -Raw $CodexCfg } else { "" }
 
-    if ($Existing -match "\[mcp_servers\.llm-worker\]") {
-        Write-Host "Preserved existing [mcp_servers.llm-worker] in $CodexCfg" -ForegroundColor Yellow
+    if ($Existing -match "\[mcp_servers\.sidekick\]") {
+        Write-Host "Preserved existing [mcp_servers.sidekick] in $CodexCfg" -ForegroundColor Yellow
     } else {
         $Block = @"
 
-[mcp_servers.llm-worker]
+[mcp_servers.sidekick]
 command = "python"
-args = ["$InstallFwd/skills/llm-worker/mcp_server.py"]
+args = ["$InstallFwd/skills/sidekick/mcp_server.py"]
 startup_timeout_sec = 15
 tool_timeout_sec = 180
 
-[mcp_servers.llm-worker.env]
+[mcp_servers.sidekick.env]
 PYTHONUTF8 = "1"
 PYTHONIOENCODING = "utf-8"
-LLM_WORKER_HOST = "codex"
+SIDEKICK_HOST = "codex"
 "@
         Add-Content -Path $CodexCfg -Value $Block -Encoding UTF8
-        Write-Host "Added [mcp_servers.llm-worker] to $CodexCfg" -ForegroundColor Green
+        Write-Host "Added [mcp_servers.sidekick] to $CodexCfg" -ForegroundColor Green
     }
     Write-Host "OpenAI Codex ready! Skill installed at $SkillDir" -ForegroundColor Green
 }

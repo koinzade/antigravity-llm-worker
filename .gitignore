@@ -1,7 +1,7 @@
 # Local user configuration and runtime data (never commit!)
 mcp_config.json
-skills/llm-worker/config.json
-skills/llm-worker/logs/
+skills/sidekick/config.json
+skills/sidekick/logs/
 *.jsonl
 *.bak
 .env

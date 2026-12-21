@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-SKILL_DIR = PLUGIN_ROOT / "skills" / "llm-worker"
+SKILL_DIR = PLUGIN_ROOT / "skills" / "sidekick"
 sys.path.insert(0, str(SKILL_DIR))
 
 import worker  # noqa: E402
@@ -98,7 +98,7 @@ class TestDashboardAndSecurity(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mcp_server._safe_extract_zip(zf, Path(td))
 
-    def test_worker_edit_allows_creating_new_file(self):
+    def test_sidekick_edit_allows_creating_new_file(self):
         with tempfile.TemporaryDirectory() as td:
             new_file = Path(td) / "brand_new.py"
             fake_res = {
@@ -111,7 +111,7 @@ class TestDashboardAndSecurity(unittest.TestCase):
                 "diff": "+print('hi')\n",
             }
             with mock.patch.object(worker, "run_task", return_value=fake_res) as mocked:
-                out = mcp_server.handle_tool_call("worker_edit", {"write_path": str(new_file), "prompt": "Create file"})
+                out = mcp_server.handle_tool_call("sidekick_edit", {"write_path": str(new_file), "prompt": "Create file"})
                 self.assertFalse(out["isError"])
                 _, kwargs = mocked.call_args
                 self.assertEqual(kwargs["files"], [])

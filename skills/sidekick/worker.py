@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-antigravity-llm-worker (v1.4.0)
+sidekick (v1.4.0)
 Zero-dependency CLI that delegates routine coding, refactoring, summarization,
 classification, and review tasks from Antigravity to Local LLMs (Ollama, LM Studio)
 or any OpenAI-compatible external API (OpenRouter, DeepSeek, OpenAI, Groq, Together).
@@ -66,7 +66,7 @@ DEFAULT_CONFIG_PATHS = [
     SCRIPT_DIR.parent.parent / "config.example.json",
     SCRIPT_DIR / "config.example.json",
 ]
-DEFAULT_LOG_PATH = Path(os.environ.get("LLM_WORKER_LOG_PATH", str(SCRIPT_DIR / "logs" / "usage.jsonl")))
+DEFAULT_LOG_PATH = Path(os.environ.get("SIDEKICK_LOG_PATH", str(SCRIPT_DIR / "logs" / "usage.jsonl")))
 EXIT_DISABLED = 3
 
 FALLBACK_CONFIG: dict[str, Any] = {
@@ -82,8 +82,8 @@ FALLBACK_CONFIG: dict[str, Any] = {
             "api_key_env": "OPENROUTER_API_KEY",
             "requires_key": True,
             "headers": {
-                "HTTP-Referer": "https://github.com/koinzade/antigravity-llm-worker",
-                "X-Title": "Antigravity LLM Worker",
+                "HTTP-Referer": "https://github.com/koinzade/sidekick",
+                "X-Title": "Antigravity Sidekick",
             },
         },
         "ollama": {
@@ -149,7 +149,7 @@ def load_config(explicit_path: str | None = None) -> tuple[dict[str, Any], Path 
     candidates: list[Path] = []
     if explicit_path:
         candidates.append(Path(explicit_path))
-    env_cfg = os.environ.get("LLM_WORKER_CONFIG")
+    env_cfg = os.environ.get("SIDEKICK_CONFIG")
     if env_cfg:
         candidates.append(Path(env_cfg))
     candidates.extend(DEFAULT_CONFIG_PATHS)
@@ -254,7 +254,7 @@ def build_headers(provider_cfg: dict[str, Any], api_key: str) -> dict[str, str]:
     headers: dict[str, str] = {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": f"antigravity-llm-worker/{VERSION}",
+        "User-Agent": f"sidekick/{VERSION}",
     }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -387,7 +387,7 @@ def print_stats(log_path: Path = DEFAULT_LOG_PATH) -> int:
         total_completion += c_tok
         total_cost += cost
 
-    print(f"LLM Worker Usage Stats ({log_path})")
+    print(f"Sidekick Usage Stats ({log_path})")
     print(f"  Total calls      : {total_calls}")
     print(f"  Prompt tokens    : {total_prompt:,}")
     print(f"  Completion tokens: {total_completion:,}")
@@ -683,7 +683,7 @@ def run_task(
             "ok": False,
             "disabled": True,
             "exit_code": EXIT_DISABLED,
-            "error": "llm-worker is currently DISABLED. Handle this task directly in Antigravity (or run --enable).",
+            "error": "sidekick is currently DISABLED. Handle this task directly in Antigravity (or run --enable).",
         }
 
     providers = cfg.get("providers", {})
@@ -958,7 +958,7 @@ def print_status(cfg: dict[str, Any], cfg_path: Path | None) -> int:
     def_prof = cfg.get("default_profile", "")
     def_prov = cfg.get("default_provider", "")
     prof_info = (cfg.get("profiles") or {}).get(def_prof, {})
-    print(f"antigravity-llm-worker v{VERSION}")
+    print(f"sidekick v{VERSION}")
     print(f"  State           : {'ENABLED' if enabled else 'DISABLED'}")
     print(f"  Config file     : {cfg_path or 'built-in defaults'}")
     print(f"  Default profile : {def_prof} (provider={prof_info.get('provider', def_prov)}, model={prof_info.get('model', '?')})")
@@ -970,7 +970,7 @@ def print_status(cfg: dict[str, Any], cfg_path: Path | None) -> int:
 def run_menu(cfg: dict[str, Any], cfg_path: Path | None, explicit_path: str | None) -> int:
     while True:
         state = "ENABLED" if cfg.get("enabled", True) else "DISABLED"
-        print("\n=== antigravity-llm-worker Management Menu ===")
+        print("\n=== sidekick Management Menu ===")
         print(f"  Status   : {state}")
         print(f"  Defaults : profile={cfg.get('default_profile')} | provider={cfg.get('default_provider')}")
         print("  1) Toggle Enable / Disable")
@@ -1042,13 +1042,13 @@ def build_parser() -> argparse.ArgumentParser:
         prog="worker.py",
         description="Delegate coding and routine tasks to Local LLMs or OpenAI-compatible APIs.",
     )
-    parser.add_argument("--version", action="version", version=f"antigravity-llm-worker {VERSION}")
+    parser.add_argument("--version", action="version", version=f"sidekick {VERSION}")
     parser.add_argument("--config", help="Path to custom config JSON file")
 
     # Control / management commands
     parser.add_argument("--status", action="store_true", help="Show enabled state, active profile, and provider")
-    parser.add_argument("--enable", action="store_true", help="Enable llm-worker in config.json")
-    parser.add_argument("--disable", action="store_true", help="Disable llm-worker in config.json")
+    parser.add_argument("--enable", action="store_true", help="Enable sidekick in config.json")
+    parser.add_argument("--disable", action="store_true", help="Disable sidekick in config.json")
     parser.add_argument("--menu", action="store_true", help="Launch interactive management menu")
     parser.add_argument("--ui", action="store_true", help="Launch the local dark-glass web control panel")
     parser.add_argument("--set-default-profile", help="Set default profile in config.json")
@@ -1098,12 +1098,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.enable:
         cfg["enabled"] = True
         saved = save_config(cfg, cfg_path, args.config)
-        print(f"[ok] llm-worker ENABLED ({saved})")
+        print(f"[ok] sidekick ENABLED ({saved})")
         return 0
     if args.disable:
         cfg["enabled"] = False
         saved = save_config(cfg, cfg_path, args.config)
-        print(f"[ok] llm-worker DISABLED ({saved}) — Antigravity will handle tasks directly.")
+        print(f"[ok] sidekick DISABLED ({saved}) — Antigravity will handle tasks directly.")
         return 0
     if args.set_default_profile:
         if args.set_default_profile not in profiles:

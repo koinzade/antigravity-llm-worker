@@ -1,7 +1,7 @@
-## LLM Worker Delegation Rules
-- Delegate medium/large routine coding, new files/functions, multi-file refactoring, test writing, summarization, classification, brainstorming, data processing, and independent code review to `llm-worker` (`worker_ask` / `worker_edit` or `worker.py`).
+## Sidekick Delegation Rules
+- Delegate medium/large routine coding, new files/functions, multi-file refactoring, test writing, summarization, classification, brainstorming, data processing, and independent code review to `sidekick` (`sidekick_ask` / `sidekick_edit` or `worker.py`).
 - Handle trivial edits (<10 lines, single-line tweaks, tiny renames) yourself — delegating tiny changes costs more tokens and latency than doing them directly.
-- For existing files over ~80 lines, always call `worker_edit` with `patch: true` (SEARCH/REPLACE) instead of rewriting the whole file.
+- For existing files over ~80 lines, always call `sidekick_edit` with `patch: true` (SEARCH/REPLACE) instead of rewriting the whole file.
 - Use the provider, model, and reasoning effort (`auto`) selected by the user in the plugin control panel; if unconfigured, fall back to the default profile.
 - Keep responsibility for planning, critical reasoning, architectural decisions, and final output quality.
 - Independently verify worker outputs before accepting them (diff review, syntax/build/test checks).

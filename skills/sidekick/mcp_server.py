@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Zero-dependency stdio MCP server + full interactive MCP App UI for the llm-worker plugin.
-Everything lives inside Antigravity's side pane (ui://llm-worker/dashboard.html) —
+Zero-dependency stdio MCP server + full interactive MCP App UI for the sidekick plugin.
+Everything lives inside Antigravity's side pane (ui://sidekick/dashboard.html) —
 no separate browser window, no manual JSON editing, no PowerShell needed.
 
 Strict UTF-8 stdio + ensure_ascii=True so Windows Turkish/non-UTF-8 locales never hit EOF.
@@ -60,7 +60,7 @@ def _detect_host_from_client_info(client_info: dict[str, Any] | None) -> str | N
 
 
 def _resolve_host() -> str:
-    env_host = os.environ.get("LLM_WORKER_HOST", "auto").strip().lower()
+    env_host = os.environ.get("SIDEKICK_HOST", "auto").strip().lower()
     if env_host in _KNOWN_HOSTS:
         return env_host
     if _DETECTED_HOST in _KNOWN_HOSTS:
@@ -79,13 +79,13 @@ def _get_visible_tools() -> list[dict[str, Any]]:
     for tool in TOOLS:
         if tool.get("_meta") is APP_ONLY:
             continue
-        if tool.get("name") == "worker_dashboard":
+        if tool.get("name") == "sidekick_dashboard":
             visible.append(
                 {
-                    "name": "worker_dashboard",
-                    "title": "LLM Worker Dashboard",
+                    "name": "sidekick_dashboard",
+                    "title": "Sidekick Dashboard",
                     "description": (
-                        "Start and open the local LLM Worker web control panel in a browser window "
+                        "Start and open the local Sidekick web control panel in a browser window "
                         "to manage providers, profiles, models, ON/OFF toggle, and usage stats."
                     ),
                     "inputSchema": {
@@ -159,7 +159,7 @@ def _is_protected_rel(rel_parts: tuple[str, ...]) -> bool:
 
 def _check_github_update() -> dict[str, Any]:
     current = worker.VERSION
-    headers = {"User-Agent": f"antigravity-llm-worker/{current}", "Accept": "application/vnd.github+json"}
+    headers = {"User-Agent": f"sidekick/{current}", "Accept": "application/vnd.github+json"}
     latest = ""
     release_url = f"https://github.com/{GITHUB_REPO}/releases"
     zipball_url = ""
@@ -179,7 +179,7 @@ def _check_github_update() -> dict[str, Any]:
         try:
             req = urllib.request.Request(
                 f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/plugin.json",
-                headers={"User-Agent": f"antigravity-llm-worker/{current}"},
+                headers={"User-Agent": f"sidekick/{current}"},
             )
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -208,7 +208,7 @@ def _apply_github_update(zipball_url: str | None = None) -> dict[str, Any]:
         url = str(check.get("zipball_url") or "")
     if not url or not url.startswith(("https://api.github.com/", "https://github.com/")):
         url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
-    req = urllib.request.Request(url, headers={"User-Agent": f"antigravity-llm-worker/{worker.VERSION}"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"sidekick/{worker.VERSION}"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             raw = resp.read()
@@ -245,7 +245,7 @@ def _apply_github_update(zipball_url: str | None = None) -> dict[str, Any]:
         "message": f"Updated {updated} files (config.json, mcp_config.json & logs/ preserved). Toggle plugin Off → On to reload.",
     }
 
-APP_URI = "ui://llm-worker/dashboard.html"
+APP_URI = "ui://sidekick/dashboard.html"
 APP_MIME = "text/html;profile=mcp-app"
 APP_ONLY = {"ui": {"visibility": ["app"]}}
 
@@ -741,7 +741,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     _lastPvKey = base_url + "|" + api_key_env;
     msg.textContent = "Fetching models...";
     try {
-      const data = parseRes(await callTool("worker_app_fetch_models", { base_url, api_key_env }));
+      const data = parseRes(await callTool("sidekick_app_fetch_models", { base_url, api_key_env }));
       if (!data || !data.ok) {
         sel.style.display = "none";
         msg.textContent = auto
@@ -781,7 +781,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       b.className = "btn sm" + (val === active ? " primary" : "");
       b.textContent = lbl;
       b.onclick = async () => {
-        const res = await callTool("worker_app_set_reasoning", { level: val });
+        const res = await callTool("sidekick_app_set_reasoning", { level: val });
         render(parseRes(res));
         setMsg("Reasoning effort: " + val);
       };
@@ -798,7 +798,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     sel.style.display = "block";
     sel.innerHTML = `<option value="">Loading...</option>`;
     try {
-      const data = parseRes(await callTool("worker_app_fetch_models", { provider }));
+      const data = parseRes(await callTool("sidekick_app_fetch_models", { provider }));
       if (!data || !data.ok) { sel.innerHTML = `<option value="">Error</option>`; return; }
       sel.innerHTML = `<option value="">${data.models.length} models — pick one...</option>` +
         data.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
@@ -824,14 +824,14 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const input_price_per_m = (!is_local && inRaw !== "") ? Number(inRaw) : null;
     const output_price_per_m = (!is_local && outRaw !== "") ? Number(outRaw) : null;
     if (!name || !base_url || !model) { setMsg("Name, Base URL, and Model are required."); return; }
-    const res = await callTool("worker_app_save_provider", { name, base_url, model, api_key_env, requires_key, timeout, is_local, input_price_per_m, output_price_per_m });
+    const res = await callTool("sidekick_app_save_provider", { name, base_url, model, api_key_env, requires_key, timeout, is_local, input_price_per_m, output_price_per_m });
     render(parseRes(res));
     document.getElementById("pvForm").classList.remove("open");
     setMsg(`Added '${name}'.`);
   };
 
   window.delProvider = async (name) => {
-    const res = await callTool("worker_app_delete_provider", { name });
+    const res = await callTool("sidekick_app_delete_provider", { name });
     render(parseRes(res));
     setMsg(`Removed '${name}'.`);
   };
@@ -839,7 +839,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   window.pingProv = async (name) => {
     const el = document.getElementById("ping-" + name);
     if (el) el.innerHTML = `<span class="badge opt">testing...</span>`;
-    const data = parseRes(await callTool("worker_app_ping", { provider: name }));
+    const data = parseRes(await callTool("sidekick_app_ping", { provider: name }));
     if (el) {
       el.innerHTML = data && data.ok
         ? `<span class="badge ok">OK ${data.latency_ms}ms (${data.models_count})</span>`
@@ -854,14 +854,14 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const reasoning_effort = document.getElementById("pfReason").value;
     const description = document.getElementById("pfDesc").value.trim();
     if (!name || !provider || !model) { setMsg("Profile name, provider, and model are required."); return; }
-    const res = await callTool("worker_app_save_profile", { name, provider, model, reasoning_effort, description });
+    const res = await callTool("sidekick_app_save_profile", { name, provider, model, reasoning_effort, description });
     render(parseRes(res));
     document.getElementById("pfForm").classList.remove("open");
     setMsg(`Saved profile '${name}'.`);
   };
 
   window.delProfile = async (name) => {
-    const res = await callTool("worker_app_delete_profile", { name });
+    const res = await callTool("sidekick_app_delete_profile", { name });
     render(parseRes(res));
     setMsg(`Removed '${name}'.`);
   };
@@ -1048,7 +1048,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       tInput.title = "Timeout in seconds";
       tInput.style.cssText = "width:54px;padding:2px 4px;font-size:10px;";
       tInput.onchange = async () => {
-        const res = await callTool("worker_app_set_timeout", { name, timeout: Number(tInput.value) });
+        const res = await callTool("sidekick_app_set_timeout", { name, timeout: Number(tInput.value) });
         render(parseRes(res));
         setMsg(`Timeout for '${name}': ${tInput.value}s`);
       };
@@ -1056,7 +1056,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       bPing.className = "btn sm"; bPing.textContent = "Test";
       bPing.onclick = async () => {
         pingSpan.innerHTML = `<span class="badge opt">testing...</span>`;
-        const data = parseRes(await callTool("worker_app_ping", { provider: name }));
+        const data = parseRes(await callTool("sidekick_app_ping", { provider: name }));
         pingSpan.innerHTML = data && data.ok
           ? `<span class="badge ok">OK ${data.latency_ms}ms (${data.models_count})</span>`
           : `<span class="badge err">ERROR</span>`;
@@ -1097,7 +1097,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       pd.textContent = `${Number(p.timeout || 180)}s · ${p.key_set ? "key OK" : (p.requires_key ? "key missing" : "local / optional")}`;
       d.append(head, pm, pd);
       d.onclick = async () => {
-        render(parseRes(await callTool("worker_app_set_active", { provider: name })));
+        render(parseRes(await callTool("sidekick_app_set_active", { provider: name })));
         setMsg(`Active model: ${name}`);
       };
       pg.appendChild(d);
@@ -1108,7 +1108,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
-    try { render(parseRes(await callTool("worker_status", {}))); }
+    try { render(parseRes(await callTool("sidekick_status", {}))); }
     catch (e) { setMsg("Refresh error"); }
     finally { refreshing = false; }
   }
@@ -1117,7 +1117,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   document.getElementById("viewDetail").onclick = () => applyViewMode("detail");
   document.getElementById("refreshBtn").onclick = () => { refresh(); setMsg("Refreshed"); };
   document.getElementById("clearLogsBtn").onclick = async () => {
-    const res = parseRes(await callTool("worker_app_clear_logs", {}));
+    const res = parseRes(await callTool("sidekick_app_clear_logs", {}));
     render(res);
     setMsg("Usage logs cleared.");
   };
@@ -1138,7 +1138,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       const blob = new Blob([csv], { type: "text/csv" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "llm-worker-usage.csv";
+      a.download = "sidekick-usage.csv";
       a.click();
       setMsg(`Downloaded CSV (${rows.length} rows).`);
     }
@@ -1152,7 +1152,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       updateBtn.disabled = true;
       updateBtn.textContent = "Updating...";
       try {
-        const res = parseRes(await callTool("worker_app_apply_update", { zipball_url: latestUpdate.zipball_url || "" }));
+        const res = parseRes(await callTool("sidekick_app_apply_update", { zipball_url: latestUpdate.zipball_url || "" }));
         if (res && res.ok) {
           updateBtn.textContent = "✓ Updated";
           updateBtn.classList.remove("primary");
@@ -1172,7 +1172,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     }
     updateBtn.textContent = "Checking...";
     try {
-      const info = parseRes(await callTool("worker_app_check_update", {}));
+      const info = parseRes(await callTool("sidekick_app_check_update", {}));
       if (!info || !info.ok) {
         updateBtn.textContent = "↑ Updates";
         setMsg("Check failed: " + ((info && info.error) || "unreachable"));
@@ -1196,8 +1196,8 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 
   document.getElementById("toggleBtn").onclick = async () => {
     const next = !(current && current.enabled);
-    render(parseRes(await callTool("worker_set_mode", { enabled: next })));
-    setMsg(next ? "llm-worker ACTIVE" : "llm-worker DISABLED");
+    render(parseRes(await callTool("sidekick_set_mode", { enabled: next })));
+    setMsg(next ? "sidekick ACTIVE" : "sidekick DISABLED");
   };
 
   window.addEventListener("message", (ev) => {
@@ -1217,7 +1217,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 
   rpc("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "llm-worker-panel", version: "1.2.1" },
+    appInfo: { name: "sidekick-panel", version: "1.2.1" },
     appCapabilities: {}
   }).then(() => {
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
@@ -1235,7 +1235,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 RESOURCES: list[dict[str, Any]] = [
     {
         "uri": APP_URI,
-        "name": "LLM Worker Settings Panel",
+        "name": "Sidekick Settings Panel",
         "mimeType": APP_MIME,
         "_meta": {"ui": {"prefersBorder": False}},
     }
@@ -1243,28 +1243,28 @@ RESOURCES: list[dict[str, Any]] = [
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "name": "worker_dashboard",
-        "title": "LLM Worker",
-        "description": "Open the built-in LLM Worker control panel inside Antigravity to manage providers, profiles, models, ON/OFF toggle, and usage stats.",
+        "name": "sidekick_dashboard",
+        "title": "Sidekick",
+        "description": "Open the built-in Sidekick control panel inside Antigravity to manage providers, profiles, models, ON/OFF toggle, and usage stats.",
         "inputSchema": {"type": "object", "properties": {}},
         "_meta": {
             "ui": {"resourceUri": APP_URI},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "LLM Worker"},
-                    {"type": "global", "title": "LLM Worker"},
+                    {"type": "aux_pane", "title": "Sidekick"},
+                    {"type": "global", "title": "Sidekick"},
                 ]
             },
         },
     },
     {
-        "name": "worker_status",
-        "description": "Show whether llm-worker is enabled, its active profile/provider/model, fallback chain, and usage stats.",
+        "name": "sidekick_status",
+        "description": "Show whether sidekick is enabled, its active profile/provider/model, fallback chain, and usage stats.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
-        "name": "worker_set_mode",
-        "description": "Enable/disable llm-worker or switch its default profile or provider model.",
+        "name": "sidekick_set_mode",
+        "description": "Enable/disable sidekick or switch its default profile or provider model.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1276,7 +1276,7 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "worker_ask",
+        "name": "sidekick_ask",
         "description": "Delegate a question, summary, classification, brainstorm, or code review to the configured LLM worker.",
         "inputSchema": {
             "type": "object",
@@ -1293,7 +1293,7 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "worker_edit",
+        "name": "sidekick_edit",
         "description": (
             "Have the LLM worker edit or patch a file and return the unified diff for independent verification. "
             "Prefer patch=true for existing files over ~80 lines to save tokens and avoid truncation."
@@ -1317,18 +1317,18 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     # App-only tools called directly by the side-pane UI
-    {"name": "worker_app_save_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_delete_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_set_active", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_set_reasoning", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_set_timeout", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_save_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_delete_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_ping", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_fetch_models", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_check_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_apply_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
-    {"name": "worker_app_clear_logs", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_save_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_delete_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_set_active", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_set_reasoning", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_set_timeout", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_save_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_delete_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_ping", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_fetch_models", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_check_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_apply_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "sidekick_app_clear_logs", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
 ]
 
 
@@ -1355,24 +1355,24 @@ def _text_result(text: str, is_error: bool = False, structured: dict[str, Any] |
 
 def _format_worker_error(cfg: dict[str, Any], err: str) -> str:
     if not cfg.get("enabled", True):
-        return "llm-worker is disabled — complete this task directly."
+        return "sidekick is disabled — complete this task directly."
     return f"Worker error: {err} (Retry at most once; if it fails again, complete directly.)"
 
 
 def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     cfg, cfg_path = worker.load_config()
 
-    if name in ("worker_status", "worker_dashboard"):
+    if name in ("sidekick_status", "sidekick_dashboard"):
         status = dashboard.build_status_payload(active_tasks=_snapshot_active_tasks())
         summary = (
-            f"llm-worker v{status['version']} is {'ENABLED' if status['enabled'] else 'DISABLED'} "
+            f"sidekick v{status['version']} is {'ENABLED' if status['enabled'] else 'DISABLED'} "
             f"(profile={status['default_profile']}, provider={status['default_provider']}, "
             f"calls={status['stats']['total_calls']}, cost=${status['stats']['total_cost']:.4f})"
         )
-        if name == "worker_dashboard" and not _is_antigravity_host():
+        if name == "sidekick_dashboard" and not _is_antigravity_host():
             url = dashboard.ensure_background_server(active_tasks_provider=_snapshot_active_tasks)
             status["dashboard_url"] = url
-            if args.get("open_browser", True) and os.environ.get("LLM_WORKER_NO_BROWSER") != "1":
+            if args.get("open_browser", True) and os.environ.get("SIDEKICK_NO_BROWSER") != "1":
                 try:
                     dashboard.open_app_window(url)
                 except Exception:
@@ -1380,7 +1380,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             summary = f"{summary}\nControl panel running at: {url}"
         return _text_result(summary, structured=status)
 
-    if name == "worker_set_mode":
+    if name == "sidekick_set_mode":
         changed = []
         if "enabled" in args:
             cfg["enabled"] = bool(args["enabled"])
@@ -1401,7 +1401,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         saved = worker.save_config(cfg, cfg_path)
         return _text_result(f"Updated ({', '.join(changed) or 'no changes'}) in {saved}", structured=dashboard.build_status_payload())
 
-    if name == "worker_app_save_provider":
+    if name == "sidekick_app_save_provider":
         pname = str(args.get("name", "")).strip()
         base_url = str(args.get("base_url", "")).strip().rstrip("/")
         model = str(args.get("model", "")).strip()
@@ -1449,7 +1449,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         worker.save_config(cfg, cfg_path)
         return _text_result(f"Saved provider {pname}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
-    if name == "worker_app_set_active":
+    if name == "sidekick_app_set_active":
         pname = str(args.get("provider", "")).strip()
         if pname not in (cfg.get("providers") or {}):
             return _text_result(f"Unknown provider: {pname}", is_error=True)
@@ -1458,7 +1458,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         worker.save_config(cfg, cfg_path)
         return _text_result(f"Active model: {pname}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
-    if name == "worker_app_set_reasoning":
+    if name == "sidekick_app_set_reasoning":
         level = str(args.get("level", "auto")).strip().lower()
         if level not in ("auto", "none", "low", "medium", "high", "max"):
             return _text_result(f"Invalid reasoning level: {level}", is_error=True)
@@ -1466,7 +1466,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         worker.save_config(cfg, cfg_path)
         return _text_result(f"Reasoning effort: {level}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
-    if name == "worker_app_set_timeout":
+    if name == "sidekick_app_set_timeout":
         pname = str(args.get("name", "")).strip()
         if pname not in (cfg.get("providers") or {}):
             return _text_result(f"Unknown provider: {pname}", is_error=True)
@@ -1480,7 +1480,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         worker.save_config(cfg, cfg_path)
         return _text_result(f"Timeout for {pname}: {t_val}s", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
-    if name == "worker_app_delete_provider":
+    if name == "sidekick_app_delete_provider":
         pname = str(args.get("name", "")).strip()
         if pname in (cfg.get("providers") or {}):
             del cfg["providers"][pname]
@@ -1495,7 +1495,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             worker.save_config(cfg, cfg_path)
         return _text_result(f"Deleted provider {pname}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
-    if name == "worker_app_save_profile":
+    if name == "sidekick_app_save_profile":
         name_p = str(args.get("name", "")).strip()
         prov = str(args.get("provider", "")).strip()
         model = str(args.get("model", "")).strip()
@@ -1514,7 +1514,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         worker.save_config(cfg, cfg_path)
         return _text_result(f"Saved profile {name_p}", structured=dashboard.build_status_payload())
 
-    if name == "worker_app_delete_profile":
+    if name == "sidekick_app_delete_profile":
         name_p = str(args.get("name", "")).strip()
         if name_p in (cfg.get("profiles") or {}):
             del cfg["profiles"][name_p]
@@ -1523,23 +1523,23 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             worker.save_config(cfg, cfg_path)
         return _text_result(f"Deleted profile {name_p}", structured=dashboard.build_status_payload())
 
-    if name == "worker_app_ping":
+    if name == "sidekick_app_ping":
         res = dashboard.ping_provider(str(args.get("provider", "")))
         return _text_result(json.dumps(res), structured=res)
 
-    if name == "worker_app_check_update":
+    if name == "sidekick_app_check_update":
         res = _check_github_update()
         return _text_result(json.dumps(res), structured=res)
 
-    if name == "worker_app_apply_update":
+    if name == "sidekick_app_apply_update":
         res = _apply_github_update(args.get("zipball_url"))
         return _text_result(json.dumps(res), structured=res)
 
-    if name == "worker_app_clear_logs":
+    if name == "sidekick_app_clear_logs":
         dashboard.clear_usage_logs()
         return _text_result("Cleared usage logs", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
-    if name == "worker_app_fetch_models":
+    if name == "sidekick_app_fetch_models":
         prov = str(args.get("provider", "")).strip()
         if prov and prov in (cfg.get("providers") or {}):
             p_cfg = cfg["providers"][prov]
@@ -1554,12 +1554,12 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             payload = {"ok": False, "error": str(e)}
         return _text_result(json.dumps(payload), structured=payload)
 
-    if name == "worker_ask":
+    if name == "sidekick_ask":
         tid = uuid.uuid4().hex[:8]
         prof = (cfg.get("profiles") or {}).get(args.get("profile") or cfg.get("default_profile", ""), {})
         model_lbl = args.get("model") or prof.get("model") or cfg.get("default_profile") or "worker"
         with _TASKS_LOCK:
-            _ACTIVE_TASKS[tid] = {"tool": "worker_ask", "target": "", "model": str(model_lbl), "started_at": time.monotonic()}
+            _ACTIVE_TASKS[tid] = {"tool": "sidekick_ask", "target": "", "model": str(model_lbl), "started_at": time.monotonic()}
         try:
             res = worker.run_task(
                 cfg=cfg,
@@ -1579,7 +1579,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         meta = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s]"
         return _text_result(f"{meta}\n\n{res['output']}")
 
-    if name == "worker_edit":
+    if name == "sidekick_edit":
         write_path = str(args["write_path"])
         raw_files = args.get("files")
         if raw_files is not None:
@@ -1590,7 +1590,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         prof = (cfg.get("profiles") or {}).get(args.get("profile") or cfg.get("default_profile", ""), {})
         model_lbl = args.get("model") or prof.get("model") or cfg.get("default_profile") or "worker"
         with _TASKS_LOCK:
-            _ACTIVE_TASKS[tid] = {"tool": "worker_edit", "target": Path(write_path).name, "model": str(model_lbl), "started_at": time.monotonic()}
+            _ACTIVE_TASKS[tid] = {"tool": "sidekick_edit", "target": Path(write_path).name, "model": str(model_lbl), "started_at": time.monotonic()}
         try:
             res = worker.run_task(
                 cfg=cfg,
@@ -1653,7 +1653,7 @@ def main() -> int:
                     {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {"tools": {}, "resources": {}},
-                        "serverInfo": {"name": "antigravity-llm-worker", "version": worker.VERSION},
+                        "serverInfo": {"name": "sidekick", "version": worker.VERSION},
                     },
                 )
             elif method.startswith("notifications/"):

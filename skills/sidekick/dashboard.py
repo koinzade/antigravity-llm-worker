@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Zero-dependency local web dashboard for antigravity-llm-worker.
+Zero-dependency local web dashboard for sidekick.
 Serves a modern dark-glass control panel on http://127.0.0.1:8787 (or next free port)
 to toggle enable/disable, switch profiles & models, search live models, test
 provider connectivity, and view token/cost stats — without editing JSON or using PowerShell.
@@ -637,7 +637,7 @@ async function toggleIntegration(target, install) {
 document.getElementById('enableSwitch').onclick = async () => {
   const next = !STATE.enabled;
   await api('/api/toggle', { enabled: next });
-  toast(next ? 'llm-worker ENABLED' : 'llm-worker DISABLED');
+  toast(next ? 'sidekick ENABLED' : 'sidekick DISABLED');
   load();
 };
 
@@ -1249,7 +1249,7 @@ def ensure_background_server(
         if active_tasks_provider is not None:
             setattr(server, "active_tasks_provider", active_tasks_provider)
         url = f"http://127.0.0.1:{server.server_port}"
-        t = threading.Thread(target=server.serve_forever, name="llm-worker-dashboard", daemon=True)
+        t = threading.Thread(target=server.serve_forever, name="sidekick-dashboard", daemon=True)
         t.start()
         _BG_SERVER = server
         _BG_SERVER_URL = url
@@ -1284,7 +1284,7 @@ def open_app_window(url: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Launch the local web control panel for antigravity-llm-worker.")
+    parser = argparse.ArgumentParser(description="Launch the local web control panel for sidekick.")
     parser.add_argument("--port", type=int, default=8787, help="Preferred localhost port (default: 8787)")
     parser.add_argument("--no-open", action="store_true", help="Do not open browser automatically")
     args = parser.parse_args(argv)
@@ -1292,7 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
     port = find_free_port(args.port)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"LLM Worker Control Panel running at {url} (Ctrl+C to stop)")
+    print(f"Sidekick Control Panel running at {url} (Ctrl+C to stop)")
     if not args.no_open:
         open_app_window(url)
     try:

@@ -1,14 +1,14 @@
 # Add this block to ~/.codex/config.toml (or project-local .codex/config.toml)
-# Replace <INSTALL_DIR> with the path where llm-worker is installed,
-# e.g. C:/Users/you/.agents/skills/llm-worker or /home/you/.agents/skills/llm-worker
+# Replace <INSTALL_DIR> with the path where sidekick is installed,
+# e.g. C:/Users/you/.agents/skills/sidekick or /home/you/.agents/skills/sidekick
 
-[mcp_servers.llm-worker]
+[mcp_servers.sidekick]
 command = "python"
-args = ["<INSTALL_DIR>/skills/llm-worker/mcp_server.py"]
+args = ["<INSTALL_DIR>/skills/sidekick/mcp_server.py"]
 startup_timeout_sec = 15
 tool_timeout_sec = 180
 
-[mcp_servers.llm-worker.env]
+[mcp_servers.sidekick.env]
 PYTHONUTF8 = "1"
 PYTHONIOENCODING = "utf-8"
-LLM_WORKER_HOST = "codex"
+SIDEKICK_HOST = "codex"

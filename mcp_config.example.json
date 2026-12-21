@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "llm-worker": {
+    "sidekick": {
       "command": "python",
       "args": [
-        "<USER_HOME>/.gemini/config/plugins/llm-worker/skills/llm-worker/mcp_server.py"
+        "<USER_HOME>/.gemini/config/plugins/sidekick/skills/sidekick/mcp_server.py"
       ],
       "env": {
         "PYTHONUTF8": "1",

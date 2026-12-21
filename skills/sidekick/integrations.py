@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Zero-dependency one-click platform integration manager for llm-worker.
-Safely connects / disconnects llm-worker in:
-  - Claude Code (Desktop & CLI): ~/.claude.json + ~/.claude/skills/llm-worker/
-  - OpenAI Codex (CLI & IDE):    ~/.codex/config.toml + ~/.agents/skills/llm-worker/
-  - Antigravity:                 ~/.gemini/config/plugins/llm-worker/mcp_config.json
+Zero-dependency one-click platform integration manager for sidekick.
+Safely connects / disconnects sidekick in:
+  - Claude Code (Desktop & CLI): ~/.claude.json + ~/.claude/skills/sidekick/
+  - OpenAI Codex (CLI & IDE):    ~/.codex/config.toml + ~/.agents/skills/sidekick/
+  - Antigravity:                 ~/.gemini/config/plugins/sidekick/mcp_config.json
 
 All functions accept an optional home_dir override for isolated unit testing.
 """
@@ -26,15 +26,15 @@ SKILL_MD_PATH = SCRIPT_DIR / "SKILL.md"
 CLAUDE_RULES_PATH = PLUGIN_ROOT / "adapters" / "claude" / "CLAUDE.md"
 AGENTS_RULES_PATH = PLUGIN_ROOT / "rules" / "AGENTS.md"
 
-_RULES_START = "<!-- llm-worker:start -->"
-_RULES_END = "<!-- llm-worker:end -->"
+_RULES_START = "<!-- sidekick:start -->"
+_RULES_END = "<!-- sidekick:end -->"
 _RULES_BLOCK_RE = re.compile(
     r"\n*" + re.escape(_RULES_START) + r".*?" + re.escape(_RULES_END) + r"\n*",
     re.DOTALL,
 )
 
 _CODEX_SECTION_RE = re.compile(
-    r"\n*\[mcp_servers\.llm-worker\](?:(?!\n\[(?!mcp_servers\.llm-worker\.)).)*",
+    r"\n*\[mcp_servers\.sidekick\](?:(?!\n\[(?!mcp_servers\.sidekick\.)).)*",
     re.DOTALL,
 )
 
@@ -126,31 +126,31 @@ def _remove_rules_block(dest: Path) -> None:
 
 
 def _claude_paths(home: Path) -> tuple[Path, Path, Path]:
-    return home / ".claude.json", home / ".claude" / "skills" / "llm-worker", home / ".claude" / "CLAUDE.md"
+    return home / ".claude.json", home / ".claude" / "skills" / "sidekick", home / ".claude" / "CLAUDE.md"
 
 
 def _codex_paths(home: Path) -> tuple[Path, Path, Path]:
-    return home / ".codex" / "config.toml", home / ".agents" / "skills" / "llm-worker", home / ".codex" / "AGENTS.md"
+    return home / ".codex" / "config.toml", home / ".agents" / "skills" / "sidekick", home / ".codex" / "AGENTS.md"
 
 
 def _antigravity_paths(home: Path) -> Path:
-    return home / ".gemini" / "config" / "plugins" / "llm-worker" / "mcp_config.json"
+    return home / ".gemini" / "config" / "plugins" / "sidekick" / "mcp_config.json"
 
 
 def _codex_block() -> str:
     py = _python_cmd().replace("\\", "/")
     srv = _mcp_server_fwd()
     return (
-        "[mcp_servers.llm-worker]\n"
+        "[mcp_servers.sidekick]\n"
         f'command = "{py}"\n'
         f'args = ["{srv}"]\n'
         "startup_timeout_sec = 15\n"
         "tool_timeout_sec = 180\n"
         "\n"
-        "[mcp_servers.llm-worker.env]\n"
+        "[mcp_servers.sidekick.env]\n"
         'PYTHONUTF8 = "1"\n'
         'PYTHONIOENCODING = "utf-8"\n'
-        'LLM_WORKER_HOST = "codex"\n'
+        'SIDEKICK_HOST = "codex"\n'
     )
 
 
@@ -162,7 +162,7 @@ def _strip_codex_block(text: str) -> str:
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
             header = stripped[1:-1].strip()
-            if header == "mcp_servers.llm-worker" or header.startswith("mcp_servers.llm-worker."):
+            if header == "mcp_servers.sidekick" or header.startswith("mcp_servers.sidekick."):
                 skipping = True
                 continue
             skipping = False
@@ -178,19 +178,19 @@ def get_integrations_status(home_dir: Path | None = None) -> list[dict[str, Any]
     # Claude Code (Desktop & CLI)
     claude_cfg, claude_skill, claude_rules = _claude_paths(home)
     claude_data = _load_json_dict(claude_cfg)
-    claude_connected = "llm-worker" in (claude_data.get("mcpServers") or {})
+    claude_connected = "sidekick" in (claude_data.get("mcpServers") or {})
     claude_detected = claude_cfg.exists() or (home / ".claude").exists()
 
     # OpenAI Codex (CLI & IDE)
     codex_cfg, codex_skill, codex_rules = _codex_paths(home)
     codex_text = codex_cfg.read_text(encoding="utf-8", errors="replace") if codex_cfg.exists() else ""
-    codex_connected = "[mcp_servers.llm-worker]" in codex_text
+    codex_connected = "[mcp_servers.sidekick]" in codex_text
     codex_detected = codex_cfg.exists() or (home / ".codex").exists()
 
     # Antigravity
     ag_cfg = _antigravity_paths(home)
     ag_data = _load_json_dict(ag_cfg)
-    ag_connected = "llm-worker" in (ag_data.get("mcpServers") or {})
+    ag_connected = "sidekick" in (ag_data.get("mcpServers") or {})
     ag_detected = (home / ".gemini" / "config").exists() or ag_cfg.parent.exists()
 
     return [
@@ -237,13 +237,13 @@ def install_integration(target: str, home_dir: Path | None = None) -> dict[str, 
         servers = data.get("mcpServers")
         if not isinstance(servers, dict):
             servers = {}
-        servers["llm-worker"] = {
+        servers["sidekick"] = {
             "command": _python_cmd(),
             "args": [_mcp_server_fwd()],
             "env": {
                 "PYTHONUTF8": "1",
                 "PYTHONIOENCODING": "utf-8",
-                "LLM_WORKER_HOST": "claude",
+                "SIDEKICK_HOST": "claude",
             },
         }
         data["mcpServers"] = servers
@@ -281,7 +281,7 @@ def install_integration(target: str, home_dir: Path | None = None) -> dict[str, 
         servers = data.get("mcpServers")
         if not isinstance(servers, dict):
             servers = {}
-        servers["llm-worker"] = {
+        servers["sidekick"] = {
             "command": _python_cmd(),
             "args": [_mcp_server_fwd()],
             "env": {
@@ -295,7 +295,7 @@ def install_integration(target: str, home_dir: Path | None = None) -> dict[str, 
             "ok": True,
             "target": "antigravity",
             "config_path": str(cfg_path),
-            "message": "Connected to Antigravity! Toggle LLM Worker Off -> On in Plugins Manager to reload.",
+            "message": "Connected to Antigravity! Toggle Sidekick Off -> On in Plugins Manager to reload.",
         }
 
     return {"ok": False, "error": f"Unknown integration target: {target}"}
@@ -310,8 +310,8 @@ def remove_integration(target: str, home_dir: Path | None = None) -> dict[str, A
         if cfg_path.exists():
             data = _load_json_dict(cfg_path)
             servers = data.get("mcpServers")
-            if isinstance(servers, dict) and "llm-worker" in servers:
-                del servers["llm-worker"]
+            if isinstance(servers, dict) and "sidekick" in servers:
+                del servers["sidekick"]
                 data["mcpServers"] = servers
                 _save_json_atomic(cfg_path, data)
         _remove_skill(skill_dir)
@@ -335,8 +335,8 @@ def remove_integration(target: str, home_dir: Path | None = None) -> dict[str, A
         if cfg_path.exists():
             data = _load_json_dict(cfg_path)
             servers = data.get("mcpServers")
-            if isinstance(servers, dict) and "llm-worker" in servers:
-                del servers["llm-worker"]
+            if isinstance(servers, dict) and "sidekick" in servers:
+                del servers["sidekick"]
                 data["mcpServers"] = servers
                 _save_json_atomic(cfg_path, data)
         return {"ok": True, "target": "antigravity", "message": "Disconnected from Antigravity."}
