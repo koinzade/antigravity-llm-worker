@@ -103,4 +103,4 @@ Local models show **`FREE`** so they never mix into your real cloud spend. When 
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+**PolyForm Noncommercial 1.0.0** — free for personal, educational, and noncommercial use. Commercial use, resale, or bundling in paid products requires a separate license from the author. See [LICENSE](LICENSE).
