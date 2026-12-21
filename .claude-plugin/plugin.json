@@ -1,13 +1,13 @@
 {
   "name": "llm-worker",
-  "version": "1.4.1",
-  "description": "Save quota by delegating routine coding, patching, summaries, and reviews to Local LLMs (Ollama, LM Studio) or any OpenAI-compatible API (OpenRouter, DeepSeek, OpenAI, Groq) with a live control panel.",
+  "version": "1.5.0",
+  "description": "Sidekick — Multi-Model Worker for AI Agents. Delegate routine coding, patching, summaries, and reviews to Local LLMs (Ollama, LM Studio, vLLM, Basalt) or any OpenAI-compatible API with a live control panel.",
   "author": {
     "name": "koinzade",
     "url": "https://github.com/koinzade"
   },
-  "repository": "https://github.com/koinzade/antigravity-llm-worker",
-  "license": "MIT",
+  "repository": "https://github.com/koinzade/sidekick",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "skills": "./skills",
   "mcpServers": "./.mcp.json"
 }
