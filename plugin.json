@@ -1,0 +1,18 @@
+{
+  "name": "llm-worker",
+  "displayName": "LLM Worker",
+  "version": "1.2.0",
+  "description": "Save Antigravity quota by delegating routine coding, patching, summaries, and reviews to Local LLMs (Ollama, LM Studio) or any OpenAI-compatible API (OpenRouter, DeepSeek, OpenAI, Groq) with a live visual side-pane dashboard.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "koinzade",
+    "url": "https://github.com/koinzade"
+  },
+  "homepage": "https://github.com/koinzade/antigravity-llm-worker",
+  "repository": "https://github.com/koinzade/antigravity-llm-worker",
+  "suggestedPrompts": [
+    "Open the LLM Worker control panel",
+    "Show my LLM Worker status and usage stats",
+    "Delegate a code review of this file to the worker"
+  ]
+}

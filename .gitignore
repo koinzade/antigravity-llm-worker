@@ -1,0 +1,17 @@
+# Local user configuration and runtime data (never commit!)
+mcp_config.json
+skills/llm-worker/config.json
+skills/llm-worker/logs/
+*.jsonl
+*.bak
+.env
+.env.*
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS noise
+.DS_Store
+Thumbs.db

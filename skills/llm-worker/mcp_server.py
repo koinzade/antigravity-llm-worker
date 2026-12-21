@@ -1,0 +1,1263 @@
+#!/usr/bin/env python3
+"""
+Zero-dependency stdio MCP server + full interactive MCP App UI for the llm-worker plugin.
+Everything lives inside Antigravity's side pane (ui://llm-worker/dashboard.html) —
+no separate browser window, no manual JSON editing, no PowerShell needed.
+
+Strict UTF-8 stdio + ensure_ascii=True so Windows Turkish/non-UTF-8 locales never hit EOF.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+if hasattr(sys.stdin, "reconfigure"):
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PLUGIN_ROOT = SCRIPT_DIR.parent.parent
+GITHUB_REPO = "koinzade/antigravity-llm-worker"
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import io  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+import urllib.request  # noqa: E402
+import zipfile  # noqa: E402
+import worker  # noqa: E402
+import dashboard  # noqa: E402
+
+
+def _parse_semver(ver: str) -> tuple[int, ...]:
+    cleaned = str(ver or "").strip().lstrip("vV").split("-", 1)[0]
+    parts = []
+    for p in cleaned.split("."):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts or [0])
+
+
+def _is_protected_rel(rel_parts: tuple[str, ...]) -> bool:
+    if not rel_parts:
+        return True
+    name = rel_parts[-1]
+    if any(p in (".git", "__pycache__", "logs") for p in rel_parts):
+        return True
+    if name in ("config.json", "mcp_config.json", ".env") or name.startswith(".env.") or name.endswith((".jsonl", ".pyc", ".pyo", ".bak")):
+        return True
+    return False
+
+
+def _check_github_update() -> dict[str, Any]:
+    current = worker.VERSION
+    headers = {"User-Agent": f"antigravity-llm-worker/{current}", "Accept": "application/vnd.github+json"}
+    latest = ""
+    release_url = f"https://github.com/{GITHUB_REPO}/releases"
+    notes = ""
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+            headers=headers,
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            latest = str(data.get("tag_name") or "").strip().lstrip("vV")
+            release_url = str(data.get("html_url") or release_url)
+            notes = str(data.get("name") or "")
+    except Exception:
+        try:
+            req = urllib.request.Request(
+                f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/plugin.json",
+                headers={"User-Agent": f"antigravity-llm-worker/{current}"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                latest = str(data.get("version") or "").strip().lstrip("vV")
+        except Exception as e:
+            return {"ok": False, "current": current, "error": str(e)}
+
+    if not latest:
+        return {"ok": False, "current": current, "error": "Sürüm bilgisi alınamadı."}
+    avail = _parse_semver(latest) > _parse_semver(current)
+    return {
+        "ok": True,
+        "current": current,
+        "latest": latest,
+        "update_available": avail,
+        "release_url": release_url,
+        "notes": notes,
+    }
+
+
+def _apply_github_update() -> dict[str, Any]:
+    url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
+    req = urllib.request.Request(url, headers={"User-Agent": f"antigravity-llm-worker/{worker.VERSION}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+    except Exception as e:
+        return {"ok": False, "error": f"İndirme hatası: {e}"}
+
+    updated = 0
+    tmp_dir = Path(tempfile.mkdtemp(prefix="llm_worker_upd_"))
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            zf.extractall(tmp_dir)
+        roots = [p for p in tmp_dir.iterdir() if p.is_dir()]
+        if not roots:
+            return {"ok": False, "error": "Geçersiz arşiv yapısı."}
+        src_root = roots[0]
+        for src in src_root.rglob("*"):
+            if not src.is_file():
+                continue
+            rel = src.relative_to(src_root)
+            if _is_protected_rel(rel.parts):
+                continue
+            dst = PLUGIN_ROOT / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            updated += 1
+    except Exception as e:
+        return {"ok": False, "error": f"Kurulum hatası: {e}"}
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    return {
+        "ok": True,
+        "updated_files": updated,
+        "message": f"{updated} dosya güncellendi (config.json ve logs/ korundu). Paneli Kapat → Aç yaparak yeniden yükle.",
+    }
+
+APP_URI = "ui://llm-worker/dashboard.html"
+APP_MIME = "text/html;profile=mcp-app"
+APP_ONLY = {"ui": {"visibility": ["app"]}}
+
+MCP_APP_HTML = r"""<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Worker</title>
+<style>
+  :root {
+    --bg: #0b0f15;
+    --card: #131a24;
+    --card-2: #0d121a;
+    --border: rgba(255,255,255,0.08);
+    --text: #eef4fa;
+    --muted: #8ea3b5;
+    --accent: #38d39f;
+    --accent-bg: rgba(56,211,159,0.14);
+    --danger: #f46c6c;
+    --warn: #f0b44c;
+    --blue: #58a6ff;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(circle at 8% 0%, rgba(56,211,159,0.09), transparent 36%),
+      radial-gradient(circle at 92% 4%, rgba(88,166,255,0.09), transparent 38%),
+      var(--bg);
+    color: var(--text); padding: 12px; font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { display: grid; gap: 10px; max-width: 780px; margin: 0 auto; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+  }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .title { font-weight: 700; font-size: 14px; }
+  .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); font-weight: 700; }
+  .pill { font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+  .pill.on { background: var(--accent-bg); color: var(--accent); }
+  .pill.off { background: rgba(244,108,108,0.16); color: var(--danger); }
+  .btn {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.07); color: var(--text);
+    padding: 5px 9px; border-radius: 7px; cursor: pointer; font-size: 11.5px; font-weight: 600;
+  }
+  .btn:hover { background: rgba(255,255,255,0.14); }
+  .btn.primary { background: var(--accent); color: #051812; border-color: transparent; }
+  .btn.sm { padding: 3px 7px; font-size: 10.5px; }
+  input, select {
+    background: #0b1016; border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 6px 8px; font-size: 11.5px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; }
+  .kpi {
+    position: relative; overflow: hidden;
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 10px 8px; text-align: left;
+  }
+  .kpi::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+    background: var(--kcol, var(--accent)); opacity: 0.9;
+  }
+  .kpi-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px; }
+  .sv { font-size: 19px; font-weight: 800; letter-spacing: -0.3px; line-height: 1.15; }
+  .sl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-weight: 700; }
+  .ssub { font-size: 10px; color: var(--muted); margin-top: 3px; font-family: monospace; min-height: 13px; }
+  .ratio-bar {
+    height: 5px; border-radius: 999px; overflow: hidden; display: flex;
+    background: rgba(255,255,255,0.06); margin-top: 5px;
+  }
+  .ratio-in { background: var(--blue); height: 100%; transition: width 0.45s ease; }
+  .ratio-out { background: var(--accent); height: 100%; transition: width 0.45s ease; }
+  .charts-grid {
+    display: grid; grid-template-columns: minmax(150px, 190px) 1fr; gap: 8px;
+  }
+  @media (max-width: 480px) {
+    .charts-grid { grid-template-columns: 1fr; }
+  }
+  .viz-box {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .viz-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-weight: 700;
+  }
+  .donut-wrap { display: flex; align-items: center; gap: 10px; }
+  .donut-svg { width: 84px; height: 84px; flex-shrink: 0; }
+  .legend { display: grid; gap: 5px; font-size: 10.5px; flex: 1; }
+  .leg-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .leg-l { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+  .bar-chart { width: 100%; height: 104px; display: block; }
+  .bar-g { cursor: pointer; transition: opacity 0.15s ease; }
+  .bar-g:hover { opacity: 0.85; }
+  .chart-tip {
+    font-size: 10px; color: var(--muted); font-family: monospace; min-height: 14px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .model-bars { display: grid; gap: 7px; }
+  .mb-row { display: grid; gap: 3px; }
+  .mb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; }
+  .mb-track {
+    height: 6px; border-radius: 999px; background: rgba(255,255,255,0.06); overflow: hidden;
+  }
+  .mb-fill {
+    height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--blue), var(--accent));
+    transition: width 0.45s ease;
+  }
+  .seg {
+    display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden;
+    background: rgba(255,255,255,0.03);
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--muted); padding: 3px 8px;
+    font-size: 10.5px; font-weight: 600; cursor: pointer;
+  }
+  .seg button.active { background: var(--accent-bg); color: var(--accent); }
+  .live-dot {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--accent); font-weight: 600;
+  }
+  .live-dot::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 6px var(--accent); animation: lp 1.6s ease-in-out infinite;
+  }
+  @keyframes lp { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .detail-wrap { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; display: none; gap: 10px; }
+  .detail-wrap.open { display: grid; }
+  .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--card-2); }
+  table.dt { width: 100%; border-collapse: collapse; font-size: 11px; }
+  table.dt th, table.dt td {
+    padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.05); white-space: nowrap;
+  }
+  table.dt th { color: var(--muted); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.4px; font-weight: 700; background: rgba(255,255,255,0.02); }
+  table.dt td.num, table.dt th.num { text-align: right; font-family: monospace; }
+  table.dt tbody tr:hover td { background: rgba(255,255,255,0.025); }
+  table.dt tr:last-child td { border-bottom: none; }
+  table.dt tr.total-row td { font-weight: 700; background: rgba(56,211,159,0.06); border-top: 1px solid rgba(56,211,159,0.25); }
+  .code-pill {
+    font-family: monospace; font-size: 10px; padding: 2px 6px; border-radius: 4px;
+    background: rgba(88,166,255,0.12); color: var(--blue);
+  }
+  .cost-pill {
+    font-family: monospace; font-size: 10px; padding: 2px 6px; border-radius: 4px;
+    background: var(--accent-bg); color: var(--accent);
+  }
+  .spd-pill {
+    font-family: monospace; font-size: 10px; padding: 2px 5px; border-radius: 4px;
+    background: rgba(167,139,250,0.13); color: var(--purple);
+  }
+  .form {
+    display: none; margin-bottom: 10px; padding: 9px; border: 1px solid var(--border);
+    border-radius: 9px; background: rgba(255,255,255,0.02); gap: 6px;
+  }
+  .form.open { display: grid; }
+  .profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+  .pcard {
+    border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; cursor: pointer;
+    background: rgba(255,255,255,0.02);
+  }
+  .pcard:hover { background: rgba(255,255,255,0.06); }
+  .pcard.active { border-color: var(--accent); background: var(--accent-bg); }
+  .pn { font-weight: 700; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; }
+  .pm { font-size: 10.5px; color: var(--blue); margin-top: 3px; word-break: break-all; font-family: monospace; }
+  .pd { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
+  .pv-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 11.5px;
+  }
+  .badge { font-size: 10px; padding: 2px 6px; border-radius: 5px; font-weight: 700; }
+  .badge.ok { background: var(--accent-bg); color: var(--accent); }
+  .badge.err { background: rgba(244,108,108,0.16); color: var(--danger); }
+  .badge.opt { background: rgba(240,180,76,0.16); color: var(--warn); }
+  .msg { font-size: 11px; color: var(--accent); min-height: 15px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card head">
+    <div>
+      <div class="title">LLM Worker <span id="ver" style="color:var(--muted);font-weight:500;"></span></div>
+      <div class="sub" id="fb">Plugin içi ayarlar — Antigravity anında kullanır</div>
+    </div>
+    <div class="row">
+      <span class="live-dot" id="liveDot" title="3 saniyede bir otomatik yenilenir">Canlı</span>
+      <button class="btn sm" id="updateBtn" title="GitHub üzerinden güncelleme kontrol et">↑ Güncelleme</button>
+      <button class="btn sm" id="refreshBtn" title="Şimdi yenile">↻ Yenile</button>
+      <span id="pill" class="pill on">AKTİF</span>
+      <button class="btn" id="toggleBtn">Kapat</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="between" style="margin-bottom:10px;">
+      <span class="lbl">Kullanım Özeti</span>
+      <div class="row">
+        <span class="sub" id="lastUpd" style="margin:0;"></span>
+        <div class="seg" role="group" aria-label="Görünüm modu">
+          <button type="button" id="viewSimple">Basit</button>
+          <button type="button" id="viewDetail" class="active">Detay</button>
+        </div>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="kpi" style="--kcol:var(--warn);">
+        <div class="kpi-top"><span class="sl">Görev</span><span>⚡</span></div>
+        <div class="sv" id="sCalls">0</div>
+        <div class="ssub" id="sElapsed">0.0s toplam</div>
+      </div>
+      <div class="kpi" style="--kcol:var(--blue);">
+        <div class="kpi-top"><span class="sl">Token</span><span>◈</span></div>
+        <div class="sv" id="sTokens">0</div>
+        <div class="ratio-bar" title="Girdi (mavi) / Çıktı (yeşil)">
+          <div class="ratio-in" id="barIn" style="width:0%"></div>
+          <div class="ratio-out" id="barOut" style="width:0%"></div>
+        </div>
+        <div class="ssub" id="sTokSplit"></div>
+      </div>
+      <div class="kpi" style="--kcol:var(--accent);">
+        <div class="kpi-top"><span class="sl">Maliyet</span><span>$</span></div>
+        <div class="sv" id="sCost">$0.0000</div>
+        <div class="ssub" id="sAvgCost"></div>
+      </div>
+      <div class="kpi" style="--kcol:var(--purple);">
+        <div class="kpi-top"><span class="sl">Ort. Hız</span><span>▲</span></div>
+        <div class="sv" id="sSpeed">—</div>
+        <div class="ssub" id="sSpeedSub">tok/s (çıktı)</div>
+      </div>
+    </div>
+    <div id="detailWrap" class="detail-wrap open">
+      <div class="charts-grid">
+        <div class="viz-box">
+          <div class="viz-title"><span>Girdi / Çıktı</span><span id="donutPct" style="color:var(--accent);"></span></div>
+          <div class="donut-wrap">
+            <svg class="donut-svg" viewBox="0 0 100 100" id="donutSvg" aria-label="Token dağılımı">
+              <circle cx="50" cy="50" r="36" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="12"/>
+              <circle id="arcIn" cx="50" cy="50" r="36" fill="none" stroke="var(--blue)" stroke-width="12" stroke-dasharray="0 227" transform="rotate(-90 50 50)"/>
+              <circle id="arcOut" cx="50" cy="50" r="36" fill="none" stroke="var(--accent)" stroke-width="12" stroke-dasharray="0 227" stroke-dashoffset="0" transform="rotate(-90 50 50)"/>
+              <text x="50" y="48" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="800" id="donutCenter">0</text>
+              <text x="50" y="61" text-anchor="middle" fill="var(--muted)" font-size="8.5">TOKEN</text>
+            </svg>
+            <div class="legend">
+              <div class="leg-item"><span class="leg-l"><span class="dot" style="background:var(--blue)"></span>Girdi</span><strong id="legIn">0</strong></div>
+              <div class="leg-item"><span class="leg-l"><span class="dot" style="background:var(--accent)"></span>Çıktı</span><strong id="legOut">0</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="viz-box">
+          <div class="viz-title"><span>Görev Token Grafiği</span><span style="font-weight:500;">son 14</span></div>
+          <svg class="bar-chart" id="barSvg" viewBox="0 0 320 104" preserveAspectRatio="none" aria-label="Görev token grafiği"></svg>
+          <div class="chart-tip" id="chartTip">Çubuğun üzerine gelerek görev detayını gör.</div>
+        </div>
+      </div>
+
+      <div class="viz-box">
+        <div class="viz-title"><span>Model Dağılımı</span><span id="modelCount"></span></div>
+        <div class="model-bars" id="modelBars">
+          <div class="sub" style="margin:0;">Henüz veri yok.</div>
+        </div>
+      </div>
+
+      <div class="lbl">Son Görevler</div>
+      <div class="tbl-wrap">
+        <table class="dt">
+          <thead>
+            <tr>
+              <th>Görev</th>
+              <th>Model</th>
+              <th class="num">Girdi + Çıktı</th>
+              <th class="num">Süre</th>
+              <th class="num">Hız</th>
+              <th class="num">Maliyet</th>
+              <th>Tür</th>
+            </tr>
+          </thead>
+          <tbody id="recentBody">
+            <tr><td colspan="7" style="color:var(--muted);text-align:center;padding:10px;">Henüz görev yok.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="between">
+      <span class="lbl">1. Sağlayıcılar</span>
+      <button class="btn primary sm" onclick="toggleForm('pvForm')">+ Sağlayıcı Ekle</button>
+    </div>
+    <div id="pvForm" class="form">
+      <div class="row">
+        <select id="pvPreset" onchange="applyPreset()">
+          <option value="">Şablon seç (opsiyonel)...</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="ollama">Ollama (Yerel)</option>
+          <option value="lmstudio">LM Studio (Yerel)</option>
+          <option value="deepseek">DeepSeek API</option>
+          <option value="openai">OpenAI</option>
+          <option value="groq">Groq</option>
+          <option value="together">Together AI</option>
+          <option value="custom">Özel (Custom URL)</option>
+        </select>
+        <input id="pvName" placeholder="Ad" style="width:110px;">
+        <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:170px;">
+      </div>
+      <div class="row">
+        <input id="pvEnv" placeholder="API Key env (yerelde boş)" style="width:165px;">
+        <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+          <input type="checkbox" id="pvReq"> Key zorunlu
+        </label>
+        <input id="pvModel" placeholder="Model ID" style="flex:1;min-width:140px;">
+        <button class="btn sm" onclick="fetchPvModels()">Modelleri Getir</button>
+      </div>
+      <div class="row">
+        <select id="pvPick" style="display:none;flex:1;" onchange="if(this.value) document.getElementById('pvModel').value=this.value;"></select>
+        <button class="btn primary sm" onclick="saveProvider()">Kaydet</button>
+      </div>
+      <div id="pvMsg" class="sub"></div>
+    </div>
+    <div id="providers"></div>
+  </div>
+
+  <div class="card">
+    <div class="between">
+      <span class="lbl">2. Profiller (Aktif Model)</span>
+      <button class="btn primary sm" onclick="toggleForm('pfForm')">+ Profil Ekle</button>
+    </div>
+    <div id="pfForm" class="form">
+      <div class="row">
+        <input id="pfName" placeholder="Profil adı" style="width:110px;">
+        <select id="pfProv"></select>
+        <input id="pfModel" placeholder="Model ID" style="flex:1;min-width:140px;">
+        <button class="btn sm" onclick="fetchPfModels()">Modelleri Getir</button>
+      </div>
+      <div class="row">
+        <select id="pfPick" style="display:none;flex:1;" onchange="if(this.value) document.getElementById('pfModel').value=this.value;"></select>
+        <select id="pfReason">
+          <option value="auto" selected>reasoning: auto</option>
+          <option value="none">reasoning: none</option>
+          <option value="low">reasoning: low</option>
+          <option value="medium">reasoning: medium</option>
+          <option value="high">reasoning: high</option>
+        </select>
+        <input id="pfDesc" placeholder="Açıklama" style="flex:1;min-width:110px;">
+        <button class="btn primary sm" onclick="saveProfile()">Kaydet</button>
+      </div>
+    </div>
+    <div class="profiles" id="profiles"></div>
+  </div>
+
+  <div class="msg" id="msg"></div>
+</div>
+
+<script>
+(function () {
+  const PRESETS = {
+    openrouter: { name: "openrouter", url: "https://openrouter.ai/api/v1", env: "OPENROUTER_API_KEY", req: true },
+    ollama:     { name: "ollama",     url: "http://localhost:11434/v1",  env: "",                   req: false },
+    lmstudio:   { name: "lmstudio",   url: "http://localhost:1234/v1",   env: "",                   req: false },
+    deepseek:   { name: "deepseek",   url: "https://api.deepseek.com/v1", env: "DEEPSEEK_API_KEY",  req: true },
+    openai:     { name: "openai",     url: "https://api.openai.com/v1",  env: "OPENAI_API_KEY",     req: true },
+    groq:       { name: "groq",       url: "https://api.groq.com/openai/v1", env: "GROQ_API_KEY",   req: true },
+    together:   { name: "together",   url: "https://api.together.xyz/v1", env: "TOGETHER_API_KEY",  req: true },
+    custom:     { name: "",           url: "http://localhost:8000/v1",   env: "",                   req: false }
+  };
+
+  let reqId = 1;
+  const pending = new Map();
+  let current = null;
+  let viewMode = "detail";
+  try { viewMode = localStorage.getItem("llm_worker_view") || "detail"; } catch (e) {}
+
+  function applyViewMode(mode) {
+    viewMode = mode === "simple" ? "simple" : "detail";
+    try { localStorage.setItem("llm_worker_view", viewMode); } catch (e) {}
+    document.getElementById("viewSimple").classList.toggle("active", viewMode === "simple");
+    document.getElementById("viewDetail").classList.toggle("active", viewMode === "detail");
+    document.getElementById("detailWrap").classList.toggle("open", viewMode === "detail");
+    document.getElementById("sTokSplit").style.display = viewMode === "detail" ? "block" : "none";
+    document.getElementById("sElapsed").style.display = viewMode === "detail" ? "block" : "none";
+    document.getElementById("sAvgCost").style.display = viewMode === "detail" ? "block" : "none";
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "";
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch (e) { return ""; }
+  }
+
+  function post(obj) { window.parent.postMessage(obj, "*"); }
+  function rpc(method, params) {
+    const id = reqId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      post({ jsonrpc: "2.0", id, method, params: params || {} });
+      setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, 15000);
+    });
+  }
+  async function callTool(name, args) { return rpc("tools/call", { name, arguments: args || {} }); }
+  function setMsg(t) {
+    document.getElementById("msg").textContent = t;
+    if (t) setTimeout(() => { if (document.getElementById("msg").textContent === t) document.getElementById("msg").textContent = ""; }, 2600);
+  }
+  function parseRes(res) {
+    if (res && res.structuredContent) return res.structuredContent;
+    if (res && res.content && res.content[0]) return JSON.parse(res.content[0].text);
+    return null;
+  }
+
+  window.toggleForm = (id) => document.getElementById(id).classList.toggle("open");
+  window.applyPreset = () => {
+    const p = PRESETS[document.getElementById("pvPreset").value];
+    if (!p) return;
+    document.getElementById("pvName").value = p.name;
+    document.getElementById("pvUrl").value = p.url;
+    document.getElementById("pvEnv").value = p.env;
+    document.getElementById("pvReq").checked = p.req;
+    document.getElementById("pvPick").style.display = "none";
+    document.getElementById("pvMsg").textContent = p.env ? `Ortam değişkeni: ${p.env}` : "Yerel/anahtarsız mod.";
+  };
+
+  window.fetchPvModels = async () => {
+    const base_url = document.getElementById("pvUrl").value.trim();
+    const api_key_env = document.getElementById("pvEnv").value.trim();
+    const msg = document.getElementById("pvMsg");
+    const sel = document.getElementById("pvPick");
+    if (!base_url) { msg.textContent = "Önce şablon seç veya Base URL gir."; return; }
+    msg.textContent = "Modeller getiriliyor...";
+    try {
+      const data = parseRes(await callTool("worker_app_fetch_models", { base_url, api_key_env }));
+      if (!data || !data.ok) { msg.textContent = "Hata: " + ((data && data.error) || "bağlanılamadı"); return; }
+      sel.innerHTML = `<option value="">${data.models.length} model — seç...</option>` +
+        data.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
+      sel.style.display = "block";
+      msg.textContent = `${data.models.length} canlı model yüklendi.`;
+    } catch (e) { msg.textContent = "İstek başarısız."; }
+  };
+
+  window.fetchPfModels = async () => {
+    const provider = document.getElementById("pfProv").value;
+    const sel = document.getElementById("pfPick");
+    if (!provider) return;
+    sel.style.display = "block";
+    sel.innerHTML = `<option value="">Yükleniyor...</option>`;
+    try {
+      const data = parseRes(await callTool("worker_app_fetch_models", { provider }));
+      if (!data || !data.ok) { sel.innerHTML = `<option value="">Hata</option>`; return; }
+      sel.innerHTML = `<option value="">${data.models.length} model — seç...</option>` +
+        data.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
+    } catch (e) { sel.innerHTML = `<option value="">Hata</option>`; }
+  };
+
+  window.saveProvider = async () => {
+    const name = document.getElementById("pvName").value.trim();
+    const base_url = document.getElementById("pvUrl").value.trim();
+    const model = document.getElementById("pvModel").value.trim();
+    const api_key_env = document.getElementById("pvEnv").value.trim();
+    const requires_key = document.getElementById("pvReq").checked;
+    if (!name || !base_url || !model) { setMsg("Ad, Base URL ve Model zorunlu."); return; }
+    const res = await callTool("worker_app_save_provider", { name, base_url, model, api_key_env, requires_key });
+    render(parseRes(res));
+    document.getElementById("pvForm").classList.remove("open");
+    setMsg(`'${name}' eklendi.`);
+  };
+
+  window.delProvider = async (name) => {
+    const res = await callTool("worker_app_delete_provider", { name });
+    render(parseRes(res));
+    setMsg(`'${name}' silindi.`);
+  };
+
+  window.pingProv = async (name) => {
+    const el = document.getElementById("ping-" + name);
+    if (el) el.innerHTML = `<span class="badge opt">test...</span>`;
+    const data = parseRes(await callTool("worker_app_ping", { provider: name }));
+    if (el) {
+      el.innerHTML = data && data.ok
+        ? `<span class="badge ok">OK ${data.latency_ms}ms (${data.models_count})</span>`
+        : `<span class="badge err">HATA</span>`;
+    }
+  };
+
+  window.saveProfile = async () => {
+    const name = document.getElementById("pfName").value.trim();
+    const provider = document.getElementById("pfProv").value;
+    const model = document.getElementById("pfModel").value.trim();
+    const reasoning_effort = document.getElementById("pfReason").value;
+    const description = document.getElementById("pfDesc").value.trim();
+    if (!name || !provider || !model) { setMsg("Profil adı, sağlayıcı ve model zorunlu."); return; }
+    const res = await callTool("worker_app_save_profile", { name, provider, model, reasoning_effort, description });
+    render(parseRes(res));
+    document.getElementById("pfForm").classList.remove("open");
+    setMsg(`'${name}' profili kaydedildi.`);
+  };
+
+  window.delProfile = async (name) => {
+    const res = await callTool("worker_app_delete_profile", { name });
+    render(parseRes(res));
+    setMsg(`'${name}' silindi.`);
+  };
+
+  function render(s) {
+    if (!s) return;
+    current = s;
+    document.getElementById("ver").textContent = "v" + (s.version || "");
+    const pill = document.getElementById("pill");
+    const tbtn = document.getElementById("toggleBtn");
+    pill.textContent = s.enabled ? "AKTİF" : "PASİF";
+    pill.className = "pill " + (s.enabled ? "on" : "off");
+    tbtn.textContent = s.enabled ? "Kapat" : "Aç";
+
+    const st = s.stats || {};
+    const totalCalls = st.total_calls || 0;
+    const pTok = st.prompt_tokens || 0;
+    const cTok = st.completion_tokens || 0;
+    const totalTok = st.total_tokens || 0;
+    const totalCost = Number(st.total_cost || 0);
+    const totalElapsed = Number(st.total_elapsed_s || 0);
+    const avgSpeed = totalElapsed > 0 ? Math.round(cTok / totalElapsed) : 0;
+    const inPct = totalTok > 0 ? Math.round((pTok / totalTok) * 100) : 0;
+    const outPct = totalTok > 0 ? 100 - inPct : 0;
+
+    document.getElementById("sCalls").textContent = totalCalls;
+    document.getElementById("sTokens").textContent = totalTok.toLocaleString("tr-TR");
+    document.getElementById("sCost").textContent = "$" + totalCost.toFixed(4);
+    document.getElementById("sSpeed").textContent = avgSpeed ? avgSpeed.toLocaleString("tr-TR") : "—";
+    document.getElementById("barIn").style.width = inPct + "%";
+    document.getElementById("barOut").style.width = outPct + "%";
+    document.getElementById("sTokSplit").textContent = totalTok
+      ? `${pTok.toLocaleString("tr-TR")} + ${cTok.toLocaleString("tr-TR")}`
+      : "";
+    document.getElementById("sElapsed").textContent = totalElapsed ? `${totalElapsed.toFixed(1)}s toplam` : "0.0s toplam";
+    document.getElementById("sAvgCost").textContent = totalCalls ? `ort. $${(totalCost / totalCalls).toFixed(4)}` : "";
+
+    // Donut chart (r=36 -> circumference ≈ 226.19)
+    const CIRC = 2 * Math.PI * 36;
+    const inLen = totalTok > 0 ? (pTok / totalTok) * CIRC : 0;
+    const outLen = totalTok > 0 ? (cTok / totalTok) * CIRC : 0;
+    const arcIn = document.getElementById("arcIn");
+    const arcOut = document.getElementById("arcOut");
+    arcIn.setAttribute("stroke-dasharray", `${inLen.toFixed(2)} ${CIRC.toFixed(2)}`);
+    arcOut.setAttribute("stroke-dasharray", `${outLen.toFixed(2)} ${CIRC.toFixed(2)}`);
+    arcOut.setAttribute("stroke-dashoffset", `${(-inLen).toFixed(2)}`);
+    document.getElementById("donutCenter").textContent = totalTok >= 1000
+      ? (totalTok / 1000).toFixed(totalTok >= 10000 ? 0 : 1) + "k"
+      : String(totalTok);
+    document.getElementById("donutPct").textContent = totalTok ? `%${outPct} çıktı` : "";
+    document.getElementById("legIn").textContent = pTok.toLocaleString("tr-TR");
+    document.getElementById("legOut").textContent = cTok.toLocaleString("tr-TR");
+
+    const tbody = document.getElementById("recentBody");
+    const recent = Array.isArray(st.recent) ? st.recent : [];
+
+    // Bar chart (oldest -> newest, max 14 bars)
+    const barSvg = document.getElementById("barSvg");
+    const chartTip = document.getElementById("chartTip");
+    const barsData = recent.slice(0, 14).reverse();
+    if (!barsData.length) {
+      barSvg.innerHTML = `<text x="160" y="56" text-anchor="middle" fill="#8ea3b5" font-size="11">Henüz görev verisi yok</text>`;
+    } else {
+      const maxTot = Math.max(1, ...barsData.map(x => (x.prompt_tokens || 0) + (x.completion_tokens || 0)));
+      const W = 320, H = 96, padX = 8, plotH = 74, baseY = 82;
+      const slot = (W - padX * 2) / barsData.length;
+      const bw = Math.max(6, Math.min(28, slot - 6));
+      let svgHtml = `<line x1="${padX}" y1="${baseY}" x2="${W - padX}" y2="${baseY}" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>`;
+      svgHtml += `<line x1="${padX}" y1="${baseY - plotH}" x2="${W - padX}" y2="${baseY - plotH}" stroke="rgba(255,255,255,0.05)" stroke-dasharray="3 3" stroke-width="1"/>`;
+      barsData.forEach((r, i) => {
+        const pt = r.prompt_tokens || 0;
+        const ct = r.completion_tokens || 0;
+        const tot = pt + ct;
+        const hIn = Math.max(pt > 0 ? 2 : 0, (pt / maxTot) * plotH);
+        const hOut = Math.max(ct > 0 ? 2 : 0, (ct / maxTot) * plotH);
+        const x = padX + i * slot + (slot - bw) / 2;
+        const yIn = baseY - hIn;
+        const yOut = yIn - hOut;
+        const spd = r.elapsed_s > 0 ? Math.round(ct / r.elapsed_s) : 0;
+        const tip = `#${r.index || i + 1} · ${r.model} · ${pt.toLocaleString("tr-TR")}+${ct.toLocaleString("tr-TR")} tok · ${Number(r.elapsed_s || 0).toFixed(2)}s (${spd} tok/s) · $${Number(r.cost || 0).toFixed(4)}`;
+        svgHtml += `<g class="bar-g" data-tip="${esc(tip)}">` +
+          `<rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${bw.toFixed(1)}" height="${hIn.toFixed(1)}" rx="2" fill="#58a6ff"/>` +
+          `<rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${bw.toFixed(1)}" height="${hOut.toFixed(1)}" rx="2" fill="#38d39f"/>` +
+          `<text x="${(x + bw / 2).toFixed(1)}" y="95" text-anchor="middle" fill="#8ea3b5" font-size="8">#${r.index || i + 1}</text>` +
+          `<title>${esc(tip)}</title></g>`;
+      });
+      barSvg.innerHTML = svgHtml;
+      barSvg.querySelectorAll(".bar-g").forEach(g => {
+        g.addEventListener("mouseenter", () => { chartTip.textContent = g.getAttribute("data-tip") || ""; });
+      });
+    }
+
+    // Model breakdown horizontal bars
+    const byModel = Array.isArray(st.by_model) ? st.by_model : [];
+    const modelBars = document.getElementById("modelBars");
+    document.getElementById("modelCount").textContent = byModel.length ? `${byModel.length} model` : "";
+    if (!byModel.length) {
+      modelBars.innerHTML = `<div class="sub" style="margin:0;">Henüz veri yok.</div>`;
+    } else {
+      modelBars.innerHTML = byModel.map(m => {
+        const share = totalTok > 0 ? Math.round((m.tokens / totalTok) * 100) : 0;
+        return `<div class="mb-row">` +
+          `<div class="mb-head"><span class="code-pill">${esc(m.key)}</span>` +
+          `<span style="color:var(--muted);font-family:monospace;">${m.calls} görev · ${m.tokens.toLocaleString("tr-TR")} tok (%${share}) · <span style="color:var(--accent);">$${Number(m.cost || 0).toFixed(4)}</span></span></div>` +
+          `<div class="mb-track"><div class="mb-fill" style="width:${share}%"></div></div>` +
+        `</div>`;
+      }).join("");
+    }
+
+    if (!recent.length) {
+      tbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:10px;">Henüz görev yok.</td></tr>`;
+    } else {
+      const rows = recent.map(r => {
+        const kind = r.patch_mode ? "patch" : (r.wrote_file ? "dosya" : "soru");
+        const tsStr = fmtTime(r.ts);
+        const spd = r.elapsed_s > 0 ? Math.round((r.completion_tokens || 0) / r.elapsed_s) : 0;
+        const label = `${r.index || ""}. çağrı` + (tsStr ? ` <span style="color:var(--muted);font-size:9.5px;">${esc(tsStr)}</span>` : "");
+        return `<tr>` +
+          `<td>${label}</td>` +
+          `<td><span class="code-pill">${esc(r.model || "?")}</span></td>` +
+          `<td class="num">${(r.prompt_tokens || 0).toLocaleString("tr-TR")} + ${(r.completion_tokens || 0).toLocaleString("tr-TR")}</td>` +
+          `<td class="num">${Number(r.elapsed_s || 0).toFixed(2)}s</td>` +
+          `<td class="num"><span class="spd-pill">${spd ? spd + " t/s" : "—"}</span></td>` +
+          `<td class="num"><span class="cost-pill">$${Number(r.cost || 0).toFixed(4)}</span></td>` +
+          `<td><span class="badge ok">${esc(kind)}</span></td>` +
+        `</tr>`;
+      }).join("");
+      const totalRow = `<tr class="total-row">` +
+        `<td>Toplam</td>` +
+        `<td>${totalCalls} görev</td>` +
+        `<td class="num">${totalTok.toLocaleString("tr-TR")} token</td>` +
+        `<td class="num">${totalElapsed ? totalElapsed.toFixed(1) + "s" : "—"}</td>` +
+        `<td class="num"><span class="spd-pill">${avgSpeed ? avgSpeed + " t/s" : "—"}</span></td>` +
+        `<td class="num"><span class="cost-pill">$${totalCost.toFixed(4)}</span></td>` +
+        `<td></td>` +
+      `</tr>`;
+      tbody.innerHTML = rows + totalRow;
+    }
+
+    const upd = document.getElementById("lastUpd");
+    if (upd) upd.textContent = "Güncellendi " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+    const pr = document.getElementById("providers");
+    const pfProv = document.getElementById("pfProv");
+    const prevProv = pfProv.value;
+    pr.innerHTML = "";
+    pfProv.innerHTML = "";
+    const pvEntries = Object.entries(s.providers || {});
+    if (!pvEntries.length) pr.innerHTML = `<div class="sub">Henüz sağlayıcı yok. "+ Sağlayıcı Ekle" ile ekle.</div>`;
+    pvEntries.forEach(([name, p]) => {
+      const opt = document.createElement("option");
+      opt.value = name; opt.textContent = name;
+      if (name === prevProv) opt.selected = true;
+      pfProv.appendChild(opt);
+      const keyBadge = p.key_set
+        ? `<span class="badge ok">SET</span>`
+        : (p.requires_key ? `<span class="badge err">${p.api_key_env}</span>` : `<span class="badge opt">opsiyonel</span>`);
+      const row = document.createElement("div");
+      row.className = "pv-row";
+      row.innerHTML = `<div><strong>${name}</strong> <span style="color:var(--blue);font-family:monospace;font-size:11px;">${p.model}</span> ${keyBadge} <span id="ping-${name}"></span></div>` +
+        `<div class="row"><button class="btn sm" onclick="pingProv('${name}')">Test Et</button><button class="btn sm" onclick="delProvider('${name}')">Sil</button></div>`;
+      pr.appendChild(row);
+    });
+
+    const pg = document.getElementById("profiles");
+    pg.innerHTML = "";
+    const pfEntries = Object.entries(s.profiles || {});
+    if (!pfEntries.length) pg.innerHTML = `<div class="sub">Henüz profil yok. "+ Profil Ekle" ile ekle.</div>`;
+    pfEntries.forEach(([name, p]) => {
+      const d = document.createElement("div");
+      d.className = "pcard" + (name === s.default_profile ? " active" : "");
+      d.innerHTML = `<div class="pn"><span>${name}</span><button class="btn sm" onclick="event.stopPropagation();delProfile('${name}')">Sil</button></div>` +
+        `<div class="pm">${p.provider}/${p.model}</div>` +
+        `<div class="pd">reasoning: ${p.reasoning_effort || "auto"}${p.description ? " · " + p.description : ""}</div>`;
+      d.onclick = async () => {
+        render(parseRes(await callTool("worker_set_mode", { default_profile: name })));
+        setMsg("Aktif profil: " + name);
+      };
+      pg.appendChild(d);
+    });
+  }
+
+  let refreshing = false;
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    try { render(parseRes(await callTool("worker_status", {}))); }
+    catch (e) { setMsg("Yenileme hatası"); }
+    finally { refreshing = false; }
+  }
+
+  document.getElementById("viewSimple").onclick = () => applyViewMode("simple");
+  document.getElementById("viewDetail").onclick = () => applyViewMode("detail");
+  document.getElementById("refreshBtn").onclick = () => { refresh(); setMsg("Yenilendi"); };
+  applyViewMode(viewMode);
+
+  let latestUpdate = null;
+  const updateBtn = document.getElementById("updateBtn");
+  updateBtn.onclick = async () => {
+    if (latestUpdate && latestUpdate.update_available) {
+      updateBtn.disabled = true;
+      updateBtn.textContent = "Güncelleniyor...";
+      try {
+        const res = parseRes(await callTool("worker_app_apply_update", {}));
+        if (res && res.ok) {
+          updateBtn.textContent = "✓ Güncellendi";
+          updateBtn.classList.remove("primary");
+          latestUpdate = null;
+          setMsg(res.message || "Güncellendi! Kapat → Aç yap.");
+        } else {
+          updateBtn.textContent = "↑ Güncelle";
+          setMsg("Hata: " + ((res && res.error) || "güncellenemedi"));
+        }
+      } catch (e) {
+        updateBtn.textContent = "↑ Güncelle";
+        setMsg("Güncelleme hatası");
+      } finally {
+        updateBtn.disabled = false;
+      }
+      return;
+    }
+    updateBtn.textContent = "Kontrol...";
+    try {
+      const info = parseRes(await callTool("worker_app_check_update", {}));
+      if (!info || !info.ok) {
+        updateBtn.textContent = "↑ Güncelleme";
+        setMsg("Kontrol hatası: " + ((info && info.error) || "bağlanılamadı"));
+        return;
+      }
+      latestUpdate = info;
+      if (info.update_available) {
+        updateBtn.textContent = `↑ v${info.latest} Kur`;
+        updateBtn.classList.add("primary");
+        setMsg(`Yeni sürüm mevcut: v${info.latest} (kurmak için tekrar tıkla)`);
+      } else {
+        updateBtn.textContent = "✓ Güncel";
+        setMsg(`Güncel sürüm kullanılıyor (v${info.current}).`);
+        setTimeout(() => { if (!latestUpdate || !latestUpdate.update_available) updateBtn.textContent = "↑ Güncelleme"; }, 3000);
+      }
+    } catch (e) {
+      updateBtn.textContent = "↑ Güncelleme";
+      setMsg("Güncelleme kontrolü başarısız");
+    }
+  };
+
+  document.getElementById("toggleBtn").onclick = async () => {
+    const next = !(current && current.enabled);
+    render(parseRes(await callTool("worker_set_mode", { enabled: next })));
+    setMsg(next ? "llm-worker AKTİF" : "llm-worker PASİF");
+  };
+
+  window.addEventListener("message", (ev) => {
+    const m = ev.data;
+    if (!m || typeof m !== "object") return;
+    if (m.id && pending.has(m.id)) {
+      const p = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.error) p.reject(m.error);
+      else p.resolve(m.result);
+      return;
+    }
+    if (m.method === "ui/notifications/tool-result" && m.params && m.params.structuredContent) {
+      render(m.params.structuredContent);
+    }
+  });
+
+  rpc("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "llm-worker-panel", version: "1.2.1" },
+    appCapabilities: {}
+  }).then(() => {
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    refresh();
+    setInterval(() => {
+      if (document.visibilityState !== "hidden") refresh();
+    }, 3000);
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>
+"""
+
+RESOURCES: list[dict[str, Any]] = [
+    {
+        "uri": APP_URI,
+        "name": "LLM Worker Settings Panel",
+        "mimeType": APP_MIME,
+        "_meta": {"ui": {"prefersBorder": False}},
+    }
+]
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "worker_dashboard",
+        "title": "LLM Worker",
+        "description": "Open the built-in LLM Worker control panel inside Antigravity to manage providers, profiles, models, ON/OFF toggle, and usage stats.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "_meta": {
+            "ui": {"resourceUri": APP_URI},
+            "com.google.antigravity/ui": {
+                "entrypoints": [
+                    {"type": "aux_pane", "title": "LLM Worker"},
+                    {"type": "global", "title": "LLM Worker"},
+                ]
+            },
+        },
+    },
+    {
+        "name": "worker_status",
+        "description": "Show whether llm-worker is enabled, its active profile/provider/model, fallback chain, and usage stats.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "worker_set_mode",
+        "description": "Enable/disable llm-worker or switch its default profile or provider model.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "default_profile": {"type": "string"},
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "worker_ask",
+        "description": "Delegate a question, summary, classification, brainstorm, or code review to the configured LLM worker.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"}},
+                "profile": {"type": "string"},
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+                "reasoning_effort": {"type": "string", "enum": ["auto", "none", "low", "medium", "high"]},
+                "fallback": {"type": "boolean", "default": True},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "worker_edit",
+        "description": "Have the LLM worker edit or patch a file and return the unified diff for independent verification.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "write_path": {"type": "string"},
+                "prompt": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"}},
+                "patch": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False},
+                "backup": {"type": "boolean", "default": False},
+                "profile": {"type": "string"},
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+                "reasoning_effort": {"type": "string", "enum": ["auto", "none", "low", "medium", "high"]},
+                "fallback": {"type": "boolean", "default": True},
+            },
+            "required": ["write_path", "prompt"],
+        },
+    },
+    # App-only tools called directly by the side-pane UI
+    {"name": "worker_app_save_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_delete_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_save_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_delete_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_ping", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_fetch_models", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_check_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_apply_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+]
+
+
+def _reply(msg_id: Any, result: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}, ensure_ascii=True) + "\n")
+    sys.stdout.flush()
+
+
+def _error(msg_id: Any, code: int, message: str) -> None:
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}, ensure_ascii=True) + "\n")
+    sys.stdout.flush()
+
+
+def _text_result(text: str, is_error: bool = False, structured: dict[str, Any] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if structured is not None:
+        out["structuredContent"] = structured
+    return out
+
+
+def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    cfg, cfg_path = worker.load_config()
+
+    if name in ("worker_status", "worker_dashboard"):
+        status = dashboard.build_status_payload()
+        summary = (
+            f"llm-worker v{status['version']} is {'ENABLED' if status['enabled'] else 'DISABLED'} "
+            f"(profile={status['default_profile']}, provider={status['default_provider']}, "
+            f"calls={status['stats']['total_calls']}, cost=${status['stats']['total_cost']:.4f})"
+        )
+        return _text_result(summary, structured=status)
+
+    if name == "worker_set_mode":
+        changed = []
+        if "enabled" in args:
+            cfg["enabled"] = bool(args["enabled"])
+            changed.append(f"enabled={cfg['enabled']}")
+        if args.get("default_profile"):
+            prof = args["default_profile"]
+            if prof not in (cfg.get("profiles") or {}):
+                return _text_result(f"Unknown profile: {prof}", is_error=True)
+            cfg["default_profile"] = prof
+            cfg["default_provider"] = cfg["profiles"][prof].get("provider", cfg.get("default_provider"))
+            changed.append(f"default_profile={prof}")
+        if args.get("provider") and args.get("model"):
+            pname, mname = args["provider"], args["model"]
+            if pname not in (cfg.get("providers") or {}):
+                return _text_result(f"Unknown provider: {pname}", is_error=True)
+            cfg["providers"][pname]["model"] = mname
+            changed.append(f"{pname}.model={mname}")
+        saved = worker.save_config(cfg, cfg_path)
+        return _text_result(f"Updated ({', '.join(changed) or 'no changes'}) in {saved}", structured=dashboard.build_status_payload())
+
+    if name == "worker_app_save_provider":
+        pname = str(args.get("name", "")).strip()
+        base_url = str(args.get("base_url", "")).strip().rstrip("/")
+        model = str(args.get("model", "")).strip()
+        if not pname or not base_url or not model:
+            return _text_result("Missing name, base_url, or model", is_error=True)
+        cfg.setdefault("providers", {})[pname] = {
+            "base_url": base_url,
+            "model": model,
+            "api_key_env": str(args.get("api_key_env", "")).strip(),
+            "requires_key": bool(args.get("requires_key", False)),
+        }
+        if not cfg.get("default_provider"):
+            cfg["default_provider"] = pname
+        fb = cfg.setdefault("fallback_chain", [])
+        if pname not in fb:
+            fb.append(pname)
+        worker.save_config(cfg, cfg_path)
+        return _text_result(f"Saved provider {pname}", structured=dashboard.build_status_payload())
+
+    if name == "worker_app_delete_provider":
+        pname = str(args.get("name", "")).strip()
+        if pname in (cfg.get("providers") or {}):
+            del cfg["providers"][pname]
+            cfg["fallback_chain"] = [x for x in cfg.get("fallback_chain", []) if x != pname]
+            if cfg.get("default_provider") == pname:
+                cfg["default_provider"] = next(iter(cfg["providers"]), "")
+            worker.save_config(cfg, cfg_path)
+        return _text_result(f"Deleted provider {pname}", structured=dashboard.build_status_payload())
+
+    if name == "worker_app_save_profile":
+        name_p = str(args.get("name", "")).strip()
+        prov = str(args.get("provider", "")).strip()
+        model = str(args.get("model", "")).strip()
+        if not name_p or not prov or not model:
+            return _text_result("Missing name, provider, or model", is_error=True)
+        cfg.setdefault("profiles", {})[name_p] = {
+            "provider": prov,
+            "model": model,
+            "temperature": 0.2,
+            "max_tokens": 16000,
+            "reasoning_effort": str(args.get("reasoning_effort", "auto")).strip() or "auto",
+            "description": str(args.get("description", "")).strip(),
+        }
+        if not cfg.get("default_profile"):
+            cfg["default_profile"] = name_p
+        worker.save_config(cfg, cfg_path)
+        return _text_result(f"Saved profile {name_p}", structured=dashboard.build_status_payload())
+
+    if name == "worker_app_delete_profile":
+        name_p = str(args.get("name", "")).strip()
+        if name_p in (cfg.get("profiles") or {}):
+            del cfg["profiles"][name_p]
+            if cfg.get("default_profile") == name_p:
+                cfg["default_profile"] = next(iter(cfg["profiles"]), "")
+            worker.save_config(cfg, cfg_path)
+        return _text_result(f"Deleted profile {name_p}", structured=dashboard.build_status_payload())
+
+    if name == "worker_app_ping":
+        res = dashboard.ping_provider(str(args.get("provider", "")))
+        return _text_result(json.dumps(res), structured=res)
+
+    if name == "worker_app_check_update":
+        res = _check_github_update()
+        return _text_result(json.dumps(res), structured=res)
+
+    if name == "worker_app_apply_update":
+        res = _apply_github_update()
+        return _text_result(json.dumps(res), structured=res)
+
+    if name == "worker_app_fetch_models":
+        prov = str(args.get("provider", "")).strip()
+        if prov and prov in (cfg.get("providers") or {}):
+            p_cfg = cfg["providers"][prov]
+            base_url = p_cfg.get("base_url", "")
+        else:
+            base_url = str(args.get("base_url", "")).strip().rstrip("/")
+            p_cfg = {"api_key_env": str(args.get("api_key_env", "")).strip()}
+        try:
+            models = worker.fetch_models(p_cfg, base_url)[:100]
+            payload = {"ok": True, "models": models}
+        except Exception as e:
+            payload = {"ok": False, "error": str(e)}
+        return _text_result(json.dumps(payload), structured=payload)
+
+    if name == "worker_ask":
+        res = worker.run_task(
+            cfg=cfg,
+            prompt=str(args.get("prompt", "")),
+            files=args.get("files") or [],
+            profile_arg=args.get("profile"),
+            provider_arg=args.get("provider"),
+            model_arg=args.get("model"),
+            reasoning_effort_arg=args.get("reasoning_effort"),
+            use_fallback=bool(args.get("fallback", True)),
+        )
+        if not res["ok"]:
+            return _text_result(res.get("error", "Worker failed"), is_error=True)
+        meta = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s]"
+        return _text_result(f"{meta}\n\n{res['output']}")
+
+    if name == "worker_edit":
+        res = worker.run_task(
+            cfg=cfg,
+            prompt=str(args.get("prompt", "")),
+            files=args.get("files") or [args["write_path"]],
+            write_path=args["write_path"],
+            patch_mode=bool(args.get("patch", False)),
+            dry_run=bool(args.get("dry_run", False)),
+            backup=bool(args.get("backup", False)),
+            profile_arg=args.get("profile"),
+            provider_arg=args.get("provider"),
+            model_arg=args.get("model"),
+            reasoning_effort_arg=args.get("reasoning_effort"),
+            use_fallback=bool(args.get("fallback", True)),
+        )
+        if not res["ok"]:
+            return _text_result(res.get("error", "Worker edit failed"), is_error=True)
+        header = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s | blocks={res['applied_blocks']}]"
+        warn = f"\nWARNING: {res['warning']}" if res.get("warning") else ""
+        diff = res.get("diff") or "(no changes)"
+        return _text_result(f"{header}{warn}\n\n{diff}")
+
+    return _text_result(f"Unknown tool: {name}", is_error=True)
+
+
+def main() -> int:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        msg_id = msg.get("id")
+        method = msg.get("method", "")
+        params = msg.get("params") or {}
+
+        if method == "initialize":
+            _reply(
+                msg_id,
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}, "resources": {}},
+                    "serverInfo": {"name": "antigravity-llm-worker", "version": worker.VERSION},
+                },
+            )
+        elif method.startswith("notifications/"):
+            continue
+        elif method == "tools/list":
+            _reply(msg_id, {"tools": TOOLS})
+        elif method == "resources/list":
+            _reply(msg_id, {"resources": RESOURCES})
+        elif method == "resources/read":
+            uri = str(params.get("uri", ""))
+            if uri == APP_URI:
+                _reply(
+                    msg_id,
+                    {
+                        "contents": [
+                            {
+                                "uri": APP_URI,
+                                "mimeType": APP_MIME,
+                                "text": MCP_APP_HTML,
+                                "_meta": {"ui": {"prefersBorder": False}},
+                            }
+                        ]
+                    },
+                )
+            else:
+                _error(msg_id, -32002, f"Resource not found: {uri}")
+        elif method == "tools/call":
+            try:
+                out = handle_tool_call(str(params.get("name", "")), params.get("arguments") or {})
+                _reply(msg_id, out)
+            except Exception as e:
+                _reply(msg_id, _text_result(f"Internal error: {e}", is_error=True))
+        elif msg_id is not None:
+            _error(msg_id, -32601, f"Method not found: {method}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
