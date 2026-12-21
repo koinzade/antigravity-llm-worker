@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-antigravity-llm-worker (v1.1.0)
+antigravity-llm-worker (v1.4.0)
 Zero-dependency CLI that delegates routine coding, refactoring, summarization,
 classification, and review tasks from Antigravity to Local LLMs (Ollama, LM Studio)
 or any OpenAI-compatible external API (OpenRouter, DeepSeek, OpenAI, Groq, Together).
 
-v1.1.0 features:
-  - --patch        Search/Replace block patching (huge token savings, avoids truncation)
+v1.4.0 features:
+  - --patch        Search/Replace block patching with CRLF/LF preservation
   - --stream       Live SSE streaming output for long generations
   - --batch        Parallel multi-task execution via ThreadPoolExecutor
   - --enable / --disable / --status   Instant on/off switch
   - --set-default-profile / --set-default-provider / --set-model
-  - --menu         Interactive terminal management wizard (no manual JSON editing)
+  - --menu / --ui  Interactive terminal wizard & local web dashboard
+  - Atomic config writes, thread-safe usage logging, and estimated cost fallback
 
 Security:
   - API keys are read strictly from environment variables.
@@ -29,6 +30,8 @@ import os
 import re
 import shutil
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -36,7 +39,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
+_LOG_LOCK = threading.Lock()
+_CONFIG_LOCK = threading.Lock()
+
+# Approximate fallback pricing ($ per 1M input / output tokens) when a provider
+# does not return usage.cost directly (OpenRouter returns exact cost natively).
+ESTIMATED_PRICING: list[tuple[str, float, float]] = [
+    ("deepseek-chat", 0.27, 1.10),
+    ("deepseek-reasoner", 0.55, 2.19),
+    ("deepseek-v4", 0.20, 0.80),
+    ("gpt-4o-mini", 0.15, 0.60),
+    ("gpt-4o", 2.50, 10.00),
+    ("gpt-4.1-mini", 0.40, 1.60),
+    ("gpt-4.1", 2.00, 8.00),
+    ("o4-mini", 1.10, 4.40),
+    ("o3-mini", 1.10, 4.40),
+    ("llama-3.3-70b", 0.59, 0.79),
+    ("llama-3.1-8b", 0.05, 0.08),
+    ("qwen", 0.20, 0.60),
+]
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATHS = [
     SCRIPT_DIR / "config.json",
@@ -60,7 +82,7 @@ FALLBACK_CONFIG: dict[str, Any] = {
             "api_key_env": "OPENROUTER_API_KEY",
             "requires_key": True,
             "headers": {
-                "HTTP-Referer": "https://github.com/antigravity-llm-worker",
+                "HTTP-Referer": "https://github.com/koinzade/antigravity-llm-worker",
                 "X-Title": "Antigravity LLM Worker",
             },
         },
@@ -148,7 +170,19 @@ def save_config(cfg: dict[str, Any], loaded_path: Path | None = None, explicit_p
     else:
         target = SCRIPT_DIR / "config.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    payload = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+    with _CONFIG_LOCK:
+        fd, tmp_name = tempfile.mkstemp(prefix=".config_", suffix=".tmp", dir=str(target.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+            os.replace(tmp_name, target)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
     return target
 
 
@@ -177,7 +211,8 @@ def parse_patch_blocks(text: str) -> list[tuple[str, str]]:
 
 
 def apply_patch_blocks(original: str, blocks: list[tuple[str, str]]) -> tuple[str, int]:
-    """Apply parsed search/replace blocks sequentially. Raises ValueError if a block doesn't match."""
+    """Apply parsed search/replace blocks sequentially, preserving CRLF/LF line endings."""
+    has_crlf = "\r\n" in original
     updated = original
     applied = 0
     for idx, (search, replace) in enumerate(blocks, start=1):
@@ -185,12 +220,13 @@ def apply_patch_blocks(original: str, blocks: list[tuple[str, str]]) -> tuple[st
             updated = updated.replace(search, replace, 1)
             applied += 1
             continue
-        # Fallback: normalize CRLF/LF for matching
+        # Fallback: normalize CRLF/LF for matching, then restore original line-ending style
         norm_orig = updated.replace("\r\n", "\n")
         norm_search = search.replace("\r\n", "\n")
         if norm_search in norm_orig:
             norm_replace = replace.replace("\r\n", "\n")
-            updated = norm_orig.replace(norm_search, norm_replace, 1)
+            norm_updated = norm_orig.replace(norm_search, norm_replace, 1)
+            updated = norm_updated.replace("\n", "\r\n") if has_crlf else norm_updated
             applied += 1
             continue
         preview = search.splitlines()[0][:80] if search else "<empty>"
@@ -231,13 +267,28 @@ def get_api_key(provider_cfg: dict[str, Any]) -> tuple[str, str]:
     return env_name, value
 
 
+def estimate_cost(provider: str, model: str, prompt_tokens: int, completion_tokens: int, reported_cost: Any) -> tuple[float, bool]:
+    """Return (cost_usd, is_estimated). Local providers default to 0.0; cloud providers fall back to ESTIMATES."""
+    if reported_cost is not None and float(reported_cost) > 0:
+        return round(float(reported_cost), 6), False
+    if provider in ("ollama", "lmstudio", "local"):
+        return 0.0, False
+    m_low = (model or "").lower()
+    for needle, in_per_m, out_per_m in ESTIMATED_PRICING:
+        if needle in m_low:
+            est = (prompt_tokens * in_per_m + completion_tokens * out_per_m) / 1_000_000.0
+            return round(est, 6), True
+    return 0.0, False
+
+
 def log_usage_entry(enabled: bool, entry: dict[str, Any], log_path: Path = DEFAULT_LOG_PATH) -> None:
     if not enabled:
         return
     try:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with _LOG_LOCK:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass
 
@@ -392,11 +443,14 @@ def build_payload(
     }
     if stream:
         payload["stream"] = True
-    if provider_name == "openrouter" and reasoning_effort and reasoning_effort != "auto":
-        if reasoning_effort == "none":
-            payload["reasoning"] = {"enabled": False}
-        else:
-            payload["reasoning"] = {"effort": reasoning_effort}
+    if reasoning_effort and reasoning_effort != "auto":
+        if provider_name == "openrouter":
+            if reasoning_effort == "none":
+                payload["reasoning"] = {"enabled": False}
+            else:
+                payload["reasoning"] = {"effort": reasoning_effort}
+        elif provider_name == "openai" and reasoning_effort != "none":
+            payload["reasoning_effort"] = reasoning_effort
     return payload
 
 
@@ -624,6 +678,9 @@ def run_task(
         return {"ok": False, "exit_code": 1, "error": f"Unexpected response structure:\n{json.dumps(body, indent=2)}"}
 
     usage = body.get("usage") or {}
+    p_tok = int(usage.get("prompt_tokens") or 0)
+    c_tok = int(usage.get("completion_tokens") or 0)
+    final_cost, cost_est = estimate_cost(chosen_provider, chosen_model, p_tok, c_tok, usage.get("cost"))
     log_usage_entry(
         enabled=bool(cfg.get("log_usage", True)) and not no_log,
         entry={
@@ -631,13 +688,15 @@ def run_task(
             "provider": chosen_provider,
             "model": chosen_model,
             "profile": profile_arg or cfg.get("default_profile"),
-            "prompt_tokens": usage.get("prompt_tokens", 0),
-            "completion_tokens": usage.get("completion_tokens", 0),
-            "cost": usage.get("cost", 0.0),
+            "prompt_tokens": p_tok,
+            "completion_tokens": c_tok,
+            "cost": final_cost,
+            "cost_estimated": cost_est,
             "elapsed_s": round(elapsed, 2),
             "finish_reason": finish_reason,
             "patch_mode": patch_mode,
             "wrote_file": bool(write_path and not dry_run),
+            "target": Path(write_path).name if write_path else "",
         },
     )
 
@@ -786,18 +845,18 @@ def print_status(cfg: dict[str, Any], cfg_path: Path | None) -> int:
 
 def run_menu(cfg: dict[str, Any], cfg_path: Path | None, explicit_path: str | None) -> int:
     while True:
-        state = "AÇIK (ENABLED)" if cfg.get("enabled", True) else "KAPALI (DISABLED)"
-        print("\n=== antigravity-llm-worker Yönetim Menüsü ===")
-        print(f"  Durum          : {state}")
-        print(f"  Varsayılan     : profil={cfg.get('default_profile')} | sağlayıcı={cfg.get('default_provider')}")
-        print("  1) Aç / Kapat (Toggle enable/disable)")
-        print("  2) Varsayılan profili değiştir (coder / fast / reasoner / local)")
-        print("  3) Bir sağlayıcının modelini değiştir")
-        print("  4) Bağlantıları ve API anahtarlarını kontrol et")
-        print("  5) Kullanım / maliyet istatistiklerini göster (--stats)")
-        print("  0) Çıkış")
+        state = "ENABLED" if cfg.get("enabled", True) else "DISABLED"
+        print("\n=== antigravity-llm-worker Management Menu ===")
+        print(f"  Status   : {state}")
+        print(f"  Defaults : profile={cfg.get('default_profile')} | provider={cfg.get('default_provider')}")
+        print("  1) Toggle Enable / Disable")
+        print("  2) Switch default profile")
+        print("  3) Update a provider's default model")
+        print("  4) Check provider connectivity & API keys")
+        print("  5) Show usage & cost stats (--stats)")
+        print("  0) Exit")
         try:
-            choice = input("\nSeçim: ").strip()
+            choice = input("\nSelect: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -808,38 +867,38 @@ def run_menu(cfg: dict[str, Any], cfg_path: Path | None, explicit_path: str | No
             cfg["enabled"] = not cfg.get("enabled", True)
             saved = save_config(cfg, cfg_path, explicit_path)
             cfg_path = saved
-            print(f"[ok] Durum güncellendi: {'ENABLED' if cfg['enabled'] else 'DISABLED'} ({saved})")
+            print(f"[ok] Status updated: {'ENABLED' if cfg['enabled'] else 'DISABLED'} ({saved})")
         elif choice == "2":
             profs = list((cfg.get("profiles") or {}).keys())
             for i, name in enumerate(profs, 1):
                 p = cfg["profiles"][name]
                 print(f"  {i}) {name}: {p.get('provider')}/{p.get('model')} — {p.get('description', '')}")
-            sel = input("Profil numarası veya adı: ").strip()
+            sel = input("Profile number or name: ").strip()
             target = profs[int(sel) - 1] if sel.isdigit() and 1 <= int(sel) <= len(profs) else sel
             if target in profs:
                 cfg["default_profile"] = target
                 cfg["default_provider"] = cfg["profiles"][target].get("provider", cfg["default_provider"])
                 cfg_path = save_config(cfg, cfg_path, explicit_path)
-                print(f"[ok] Varsayılan profil '{target}' olarak kaydedildi.")
+                print(f"[ok] Default profile set to '{target}'.")
             else:
-                print("[warn] Geçersiz profil.")
+                print("[warn] Invalid profile.")
         elif choice == "3":
             provs = list((cfg.get("providers") or {}).keys())
             for i, name in enumerate(provs, 1):
-                print(f"  {i}) {name} (mevcut: {cfg['providers'][name].get('model')})")
-            sel = input("Sağlayıcı numarası veya adı: ").strip()
+                print(f"  {i}) {name} (current: {cfg['providers'][name].get('model')})")
+            sel = input("Provider number or name: ").strip()
             pname = provs[int(sel) - 1] if sel.isdigit() and 1 <= int(sel) <= len(provs) else sel
             if pname not in provs:
-                print("[warn] Geçersiz sağlayıcı.")
+                print("[warn] Invalid provider.")
                 continue
-            new_model = input(f"{pname} için yeni model ID: ").strip()
+            new_model = input(f"New model ID for {pname}: ").strip()
             if new_model:
                 cfg["providers"][pname]["model"] = new_model
                 for pinfo in (cfg.get("profiles") or {}).values():
                     if pinfo.get("provider") == pname and pinfo.get("model") != new_model:
                         pinfo["model"] = new_model
                 cfg_path = save_config(cfg, cfg_path, explicit_path)
-                print(f"[ok] {pname} modeli '{new_model}' olarak güncellendi.")
+                print(f"[ok] Updated {pname} model to '{new_model}'.")
         elif choice == "4":
             for pname, pinfo in (cfg.get("providers") or {}).items():
                 check_provider(pname, pinfo, pinfo.get("base_url", ""), pinfo.get("model", ""))
@@ -847,7 +906,7 @@ def run_menu(cfg: dict[str, Any], cfg_path: Path | None, explicit_path: str | No
         elif choice == "5":
             print_stats()
         else:
-            print("Geçersiz seçim.")
+            print("Invalid choice.")
 
 
 # ---------------------------------------------------------------------------

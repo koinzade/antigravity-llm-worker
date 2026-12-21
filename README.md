@@ -10,10 +10,13 @@
 
 <p align="center">
   <a href="https://github.com/koinzade/antigravity-llm-worker/releases/latest">
-    <img src="https://img.shields.io/badge/release-v1.3.0-38d39f?style=flat-square" alt="Release v1.3.0" />
+    <img src="https://img.shields.io/badge/release-v1.4.0-38d39f?style=flat-square" alt="Release v1.4.0" />
   </a>
   <img src="https://img.shields.io/badge/dependencies-zero%20(Python%203.9%2B)-58a6ff?style=flat-square" alt="Zero dependencies" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square" alt="Cross-platform" />
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-f0b44c?style=flat-square" alt="MIT License" />
+  </a>
 </p>
 
 ---
@@ -48,10 +51,11 @@ Toggle to **Simple** anytime for a compact summary while managing providers, swi
 
 - **Built-in Live Side-Pane Dashboard**
   - Auto-refreshes every 3 seconds (`● Live`) plus a manual **↻ Refresh** button.
-  - **Simple / Detail** view toggle (saved in `localStorage`).
+  - **Live running-task banner** showing active `worker_ask` / `worker_edit` jobs in real time (non-blocking concurrent MCP server).
+  - **Simple / Detail** view toggle (saved in `localStorage`), **Export CSV**, and **Clear Logs**.
   - Inline SVG charts — no CDNs, no Node build step, works offline.
 - **In-Panel GitHub Update Checker**
-  - Click **↑ Updates** directly inside the panel to check the latest GitHub release and install updates in one click.
+  - Click **↑ Updates** directly inside the panel to check the latest GitHub release and install updates from the release archive with Zip Slip path validation.
   - Automatically **preserves** your personal `config.json`, `mcp_config.json`, and `logs/` usage history.
 - **Zero Dependencies**
   - Pure Python 3.9+ standard library (`urllib`, `json`, `zipfile`, `threading`).
@@ -68,7 +72,21 @@ Toggle to **Simple** anytime for a compact summary while managing providers, swi
 
 ## Quick Install
 
-### 1. Clone into Antigravity's plugins folder
+### One-Command Install (Recommended)
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/koinzade/antigravity-llm-worker/main/scripts/install.ps1 | iex
+```
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/koinzade/antigravity-llm-worker/main/scripts/install.sh | bash
+```
+
+*(Both scripts automatically configure `mcp_config.json` and preserve existing `config.json` and `logs/` on re-runs.)*
+
+### Manual Install
 
 **Windows (PowerShell):**
 ```powershell
@@ -80,11 +98,9 @@ git clone https://github.com/koinzade/antigravity-llm-worker.git "$env:USERPROFI
 git clone https://github.com/koinzade/antigravity-llm-worker.git ~/.gemini/config/plugins/llm-worker
 ```
 
-### 2. Configure `mcp_config.json`
+Then copy `mcp_config.example.json` to `mcp_config.json` inside the plugin folder and replace `<USER_HOME>` with your home directory path.
 
-Copy `mcp_config.example.json` to `mcp_config.json` inside the plugin folder and replace `<USER_HOME>` with your actual home directory path (e.g. `C:/Users/YourName` or `/home/yourname`).
-
-### 3. Enable & Set Your API Key (if using a cloud provider)
+### Set Your API Key (if using a cloud provider)
 
 Set your provider's API key as an environment variable (for example `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY`). Local providers like **Ollama** and **LM Studio** work without a key.
 
@@ -116,4 +132,13 @@ You have two easy ways to update:
 | `skills/llm-worker/dashboard.py` | Stats aggregation & provider health checks |
 | `skills/llm-worker/mcp_server.py` | MCP server + live visual side-pane UI |
 | `mcp_config.example.json` | Portable template for MCP server config |
+| `scripts/install.ps1`, `install.sh` | Safe cross-platform installer & updater scripts |
+| `tests/test_worker.py` | Unit tests for core, patching, caching, and security |
 | `assets/` | Logo and dashboard screenshots |
+| `LICENSE` | MIT License |
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```

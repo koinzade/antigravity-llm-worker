@@ -30,6 +30,20 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import worker  # noqa: E402
 
 
+_STATS_CACHE: dict[str, Any] = {"path": None, "sig": None, "data": None}
+
+
+def clear_usage_logs(log_path: Path = worker.DEFAULT_LOG_PATH) -> bool:
+    try:
+        if log_path.exists():
+            log_path.write_text("", encoding="utf-8")
+        _STATS_CACHE["sig"] = None
+        _STATS_CACHE["data"] = None
+        return True
+    except OSError:
+        return False
+
+
 def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
     if not log_path.exists():
         return {
@@ -43,6 +57,15 @@ def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
             "recent": [],
         }
 
+    try:
+        st = log_path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = None
+
+    if sig is not None and _STATS_CACHE["path"] == str(log_path) and _STATS_CACHE["sig"] == sig and _STATS_CACHE["data"] is not None:
+        return _STATS_CACHE["data"]
+
     total_calls = 0
     total_prompt = 0
     total_completion = 0
@@ -51,7 +74,7 @@ def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
     buckets: dict[str, dict[str, Any]] = {}
     recent: list[dict[str, Any]] = []
 
-    for line in log_path.read_text(encoding="utf-8").splitlines():
+    for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
@@ -81,10 +104,12 @@ def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
             "provider": rec.get("provider", "?"),
             "model": rec.get("model", "?"),
             "profile": rec.get("profile", ""),
+            "target": rec.get("target", ""),
             "prompt_tokens": p_tok,
             "completion_tokens": c_tok,
             "total_tokens": p_tok + c_tok,
             "cost": round(cost, 6),
+            "cost_estimated": bool(rec.get("cost_estimated", False)),
             "elapsed_s": round(elapsed_s, 2),
             "finish_reason": rec.get("finish_reason", ""),
             "patch_mode": bool(rec.get("patch_mode", False)),
@@ -96,7 +121,7 @@ def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
         b["cost"] = round(b["cost"], 6)
         b["elapsed_s"] = round(b["elapsed_s"], 2)
 
-    return {
+    data = {
         "total_calls": total_calls,
         "prompt_tokens": total_prompt,
         "completion_tokens": total_completion,
@@ -106,9 +131,13 @@ def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
         "by_model": by_model,
         "recent": list(reversed(recent[-50:])),
     }
+    _STATS_CACHE["path"] = str(log_path)
+    _STATS_CACHE["sig"] = sig
+    _STATS_CACHE["data"] = data
+    return data
 
 
-def build_status_payload() -> dict[str, Any]:
+def build_status_payload(active_tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     cfg, cfg_path = worker.load_config()
     providers_out: dict[str, Any] = {}
     for name, info in (cfg.get("providers") or {}).items():
@@ -130,6 +159,7 @@ def build_status_payload() -> dict[str, Any]:
         "providers": providers_out,
         "profiles": cfg.get("profiles") or {},
         "stats": collect_stats(),
+        "active_tasks": active_tasks or [],
     }
 
 
@@ -163,11 +193,11 @@ def ping_provider(name: str) -> dict[str, Any]:
 
 
 DASHBOARD_HTML = r"""<!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LLM Worker Kontrol Paneli</title>
+<title>LLM Worker Control Panel</title>
 <style>
   :root {
     --bg: #0b1016;
@@ -287,59 +317,59 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="logo">LW</div>
       <div>
         <h1>antigravity-llm-worker <span id="ver" style="color:var(--muted);font-weight:500;font-size:12px;"></span></h1>
-        <div class="sub" id="cfgPath">Yükleniyor...</div>
+        <div class="sub" id="cfgPath">Loading...</div>
       </div>
     </div>
     <div class="toggle-wrap">
-      <span id="statePill" class="pill on">AKTİF</span>
-      <div id="enableSwitch" class="switch on" title="Aç / Kapat"></div>
+      <span id="statePill" class="pill on">ACTIVE</span>
+      <div id="enableSwitch" class="switch on" title="Enable / Disable"></div>
     </div>
   </div>
 
   <div class="grid">
-    <div class="card"><div class="stat-val" id="sCalls">0</div><div class="stat-lbl">Devredilen Görev</div></div>
-    <div class="card"><div class="stat-val" id="sTokens">0</div><div class="stat-lbl">Toplam Token</div></div>
-    <div class="card"><div class="stat-val" id="sCost">$0.0000</div><div class="stat-lbl">Toplam Maliyet</div></div>
-    <div class="card"><div class="stat-val" id="sFallback" style="font-size:15px;padding-top:6px;">-</div><div class="stat-lbl">Fallback Zinciri</div></div>
+    <div class="card"><div class="stat-val" id="sCalls">0</div><div class="stat-lbl">Delegated Tasks</div></div>
+    <div class="card"><div class="stat-val" id="sTokens">0</div><div class="stat-lbl">Total Tokens</div></div>
+    <div class="card"><div class="stat-val" id="sCost">$0.0000</div><div class="stat-lbl">Total Cost</div></div>
+    <div class="card"><div class="stat-val" id="sFallback" style="font-size:15px;padding-top:6px;">-</div><div class="stat-lbl">Fallback Chain</div></div>
   </div>
 
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h2 style="margin:0;">1. Sağlayıcılar & Canlı Bağlantı Testi</h2>
-      <button class="btn primary" onclick="toggleForm('addProvForm')">+ Sağlayıcı Ekle</button>
+      <h2 style="margin:0;">1. Providers &amp; Live Connectivity</h2>
+      <button class="btn primary" onclick="toggleForm('addProvForm')">+ Add Provider</button>
     </div>
     <div id="addProvForm" style="display:none;margin-bottom:12px;padding:12px;border:1px solid var(--card-border);border-radius:10px;background:rgba(255,255,255,0.02);">
       <div class="row" style="margin-bottom:8px;">
         <select id="pvPreset" onchange="applyProviderPreset()" style="min-width:190px;">
-          <option value="">Şablon seç (opsiyonel)...</option>
+          <option value="">Choose preset (optional)...</option>
           <option value="openrouter">OpenRouter</option>
-          <option value="ollama">Ollama (Yerel)</option>
-          <option value="lmstudio">LM Studio (Yerel)</option>
+          <option value="ollama">Ollama (Local)</option>
+          <option value="lmstudio">LM Studio (Local)</option>
           <option value="deepseek">DeepSeek API</option>
           <option value="openai">OpenAI</option>
           <option value="groq">Groq</option>
           <option value="together">Together AI</option>
-          <option value="custom">Özel (Custom URL)</option>
+          <option value="custom">Custom URL</option>
         </select>
-        <input id="pvName" placeholder="Ad (ör: openrouter)" style="width:140px;">
+        <input id="pvName" placeholder="Name (e.g. openrouter)" style="width:140px;">
         <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:220px;">
-        <input id="pvEnv" placeholder="API Key env adı (yerelde boş bırak)" style="width:200px;">
+        <input id="pvEnv" placeholder="API Key env (blank for local)" style="width:200px;">
         <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
-          <input type="checkbox" id="pvReq"> Key zorunlu
+          <input type="checkbox" id="pvReq"> Key required
         </label>
       </div>
       <div class="row">
-        <input id="pvModel" placeholder="Model ID (veya sağdan getir)" style="flex:1;min-width:220px;">
-        <button class="btn" type="button" onclick="fetchPreviewModels()">Modelleri Getir</button>
+        <input id="pvModel" placeholder="Model ID (or fetch live)" style="flex:1;min-width:220px;">
+        <button class="btn" type="button" onclick="fetchPreviewModels()">Fetch Models</button>
         <select id="pvModelPick" style="display:none;max-width:280px;" onchange="if(this.value) document.getElementById('pvModel').value=this.value;"></select>
-        <button class="btn primary" onclick="addProvider()">Kaydet</button>
+        <button class="btn primary" onclick="addProvider()">Save</button>
       </div>
       <div id="pvPreviewMsg" style="font-size:11.5px;color:var(--muted);margin-top:6px;"></div>
     </div>
     <div style="overflow-x:auto;">
       <table>
         <thead>
-          <tr><th>Sağlayıcı</th><th>Model</th><th>Anahtar</th><th>Durum</th><th>İşlem</th></tr>
+          <tr><th>Provider</th><th>Model</th><th>Key</th><th>Status</th><th>Actions</th></tr>
         </thead>
         <tbody id="providersBody"></tbody>
       </table>
@@ -348,44 +378,44 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h2 style="margin:0;">2. Profiller (Antigravity'nin Kullanacağı Aktif Model)</h2>
-      <button class="btn primary" onclick="toggleForm('addProfileForm')">+ Profil Ekle</button>
+      <h2 style="margin:0;">2. Profiles (Active Model for Antigravity)</h2>
+      <button class="btn primary" onclick="toggleForm('addProfileForm')">+ Add Profile</button>
     </div>
     <div id="addProfileForm" style="display:none;margin-bottom:12px;padding:12px;border:1px solid var(--card-border);border-radius:10px;background:rgba(255,255,255,0.02);">
       <div class="row" style="margin-bottom:8px;">
-        <input id="pfName" placeholder="Profil adı (ör: kodcu)" style="width:150px;">
+        <input id="pfName" placeholder="Profile name (e.g. coder)" style="width:150px;">
         <select id="pfProv"></select>
         <input id="pfModel" placeholder="Model ID" style="flex:1;min-width:190px;">
-        <button class="btn" type="button" onclick="fetchProfileModels()">Modelleri Getir</button>
+        <button class="btn" type="button" onclick="fetchProfileModels()">Fetch Models</button>
         <select id="pfModelPick" style="display:none;max-width:260px;" onchange="if(this.value) document.getElementById('pfModel').value=this.value;"></select>
       </div>
       <div class="row">
         <select id="pfReason">
-          <option value="auto" selected>reasoning: auto (önerilen)</option>
+          <option value="auto" selected>reasoning: auto (recommended)</option>
           <option value="none">reasoning: none</option>
           <option value="low">reasoning: low</option>
           <option value="medium">reasoning: medium</option>
           <option value="high">reasoning: high</option>
         </select>
-        <input id="pfDesc" placeholder="Kısa açıklama" style="flex:1;min-width:160px;">
-        <button class="btn primary" onclick="addProfile()">Kaydet</button>
+        <input id="pfDesc" placeholder="Short description" style="flex:1;min-width:160px;">
+        <button class="btn primary" onclick="addProfile()">Save</button>
       </div>
     </div>
     <div class="grid" id="profilesGrid"></div>
   </div>
 
   <div class="card">
-    <h2>Model Ara & Değiştir</h2>
+    <h2>Search &amp; Switch Model</h2>
     <div class="row">
       <select id="searchProv"></select>
-      <input id="searchQ" placeholder="Model ara (ör: deepseek, qwen, llama)..." style="flex:1;min-width:200px;">
-      <button class="btn primary" onclick="searchModels()">Ara</button>
+      <input id="searchQ" placeholder="Search model (e.g. deepseek, qwen, llama)..." style="flex:1;min-width:200px;">
+      <button class="btn primary" onclick="searchModels()">Search</button>
     </div>
     <div id="modelResults" class="model-results"></div>
   </div>
 
   <div class="card">
-    <h2>Kullanım Dağılımı</h2>
+    <h2>Usage Breakdown</h2>
     <div id="usageBars" style="display:grid;gap:10px;font-size:12.5px;"></div>
   </div>
 </div>
@@ -394,6 +424,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
 <script>
 let STATE = null;
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 function toast(msg) {
   const el = document.getElementById('toast');
@@ -415,32 +451,38 @@ function render(s) {
 
   const pill = document.getElementById('statePill');
   const sw = document.getElementById('enableSwitch');
-  pill.textContent = s.enabled ? 'AKTİF' : 'PASİF';
+  pill.textContent = s.enabled ? 'ACTIVE' : 'DISABLED';
   pill.className = 'pill ' + (s.enabled ? 'on' : 'off');
   sw.className = 'switch ' + (s.enabled ? 'on' : '');
 
   document.getElementById('sCalls').textContent = s.stats.total_calls;
-  document.getElementById('sTokens').textContent = s.stats.total_tokens.toLocaleString('tr-TR');
+  document.getElementById('sTokens').textContent = s.stats.total_tokens.toLocaleString('en-US');
   document.getElementById('sCost').textContent = '$' + Number(s.stats.total_cost).toFixed(4);
-  document.getElementById('sFallback').textContent = (s.fallback_chain || []).join(' → ') || 'Yok';
+  document.getElementById('sFallback').textContent = (s.fallback_chain || []).join(' → ') || 'None';
 
   const pg = document.getElementById('profilesGrid');
   pg.innerHTML = '';
   const pfEntries = Object.entries(s.profiles || {});
   if (!pfEntries.length) {
-    pg.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">Henüz profil yok. Sağ üstteki "+ Profil Ekle" ile ekleyebilirsin.</div>`;
+    pg.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No profiles yet. Click "+ Add Profile" to create one.</div>`;
   }
   pfEntries.forEach(([name, p]) => {
     const div = document.createElement('div');
     div.className = 'profile-card' + (name === s.default_profile ? ' active' : '');
     div.onclick = async () => {
       await api('/api/profile', { profile: name });
-      toast(`Varsayılan profil '${name}' yapıldı`);
+      toast(`Active profile set to '${name}'`);
       load();
     };
-    div.innerHTML = `<div class="name"><span>${name}</span><span style="display:flex;gap:6px;align-items:center;"><span style="font-size:11px;color:var(--muted)">${p.provider}</span><button class="btn" style="padding:2px 6px;font-size:10px;" onclick="event.stopPropagation();deleteProfile('${name}')">Sil</button></span></div>` +
-      `<div class="model">${p.model}</div>` +
-      `<div class="desc">${p.description || ''}</div>`;
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn';
+    delBtn.style.cssText = 'padding:2px 6px;font-size:10px;';
+    delBtn.textContent = 'Remove';
+    delBtn.onclick = (e) => { e.stopPropagation(); deleteProfile(name); };
+    div.innerHTML = `<div class="name"><span>${esc(name)}</span><span class="pf-right" style="display:flex;gap:6px;align-items:center;"><span style="font-size:11px;color:var(--muted)">${esc(p.provider)}</span></span></div>` +
+      `<div class="model">${esc(p.model)}</div>` +
+      `<div class="desc">${esc(p.description || '')}</div>`;
+    div.querySelector('.pf-right').appendChild(delBtn);
     pg.appendChild(div);
   });
 
@@ -453,7 +495,7 @@ function render(s) {
   pfSel.innerHTML = '';
   const pvEntries = Object.entries(s.providers || {});
   if (!pvEntries.length) {
-    pb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">Henüz sağlayıcı yok. "+ Sağlayıcı Ekle" ile kendi API'ni veya yerel sunucunu ekleyebilirsin.</td></tr>`;
+    pb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No providers yet. Click "+ Add Provider" to connect a local or cloud endpoint.</td></tr>`;
   }
   pvEntries.forEach(([name, p]) => {
     const opt = document.createElement('option');
@@ -464,28 +506,37 @@ function render(s) {
 
     const keyBadge = p.key_set
       ? `<span class="badge ok">SET</span>`
-      : (p.requires_key ? `<span class="badge err">${p.api_key_env}</span>` : `<span class="badge opt">opsiyonel</span>`);
+      : (p.requires_key ? `<span class="badge err">${esc(p.api_key_env)}</span>` : `<span class="badge opt">optional</span>`);
 
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><strong>${name}</strong></td>` +
-      `<td style="font-family:monospace;font-size:12px;">${p.model}</td>` +
+    tr.innerHTML = `<td><strong>${esc(name)}</strong></td>` +
+      `<td style="font-family:monospace;font-size:12px;">${esc(p.model)}</td>` +
       `<td>${keyBadge}</td>` +
-      `<td id="ping-${name}"><span style="color:var(--muted)">—</span></td>` +
-      `<td style="display:flex;gap:6px;"><button class="btn" onclick="ping('${name}')">Test Et</button><button class="btn" onclick="deleteProvider('${name}')">Sil</button></td>`;
+      `<td class="ping-cell"><span style="color:var(--muted)">—</span></td>` +
+      `<td class="act-cell" style="display:flex;gap:6px;"></td>`;
+    const pingCell = tr.querySelector('.ping-cell');
+    const actCell = tr.querySelector('.act-cell');
+    const bPing = document.createElement('button');
+    bPing.className = 'btn'; bPing.textContent = 'Test';
+    bPing.onclick = () => ping(name, pingCell);
+    const bDel = document.createElement('button');
+    bDel.className = 'btn'; bDel.textContent = 'Remove';
+    bDel.onclick = () => deleteProvider(name);
+    actCell.append(bPing, bDel);
     pb.appendChild(tr);
   });
 
   const ub = document.getElementById('usageBars');
   const models = s.stats.by_model || [];
   if (!models.length) {
-    ub.innerHTML = `<div style="color:var(--muted)">Henüz kayıtlı çağrı yok.</div>`;
+    ub.innerHTML = `<div style="color:var(--muted)">No recorded calls yet.</div>`;
   } else {
     const maxTok = Math.max(...models.map(m => m.tokens), 1);
     ub.innerHTML = models.map(m => `
       <div>
         <div style="display:flex;justify-content:space-between;">
-          <span><strong>${m.key}</strong> (${m.calls} çağrı)</span>
-          <span style="color:var(--muted)">${m.tokens.toLocaleString('tr-TR')} tok · $${Number(m.cost).toFixed(4)}</span>
+          <span><strong>${esc(m.key)}</strong> (${m.calls} calls)</span>
+          <span style="color:var(--muted)">${m.tokens.toLocaleString('en-US')} tok · $${Number(m.cost).toFixed(4)}</span>
         </div>
         <div class="bar-bg"><div class="bar-fill" style="width:${Math.max(3, (m.tokens / maxTok) * 100)}%"></div></div>
       </div>`).join('');
@@ -500,18 +551,17 @@ async function load() {
 document.getElementById('enableSwitch').onclick = async () => {
   const next = !STATE.enabled;
   await api('/api/toggle', { enabled: next });
-  toast(next ? 'llm-worker AKTİF edildi' : 'llm-worker PASİF edildi');
+  toast(next ? 'llm-worker ENABLED' : 'llm-worker DISABLED');
   load();
 };
 
-async function ping(name) {
-  const cell = document.getElementById('ping-' + name);
-  cell.innerHTML = `<span style="color:var(--muted)">test...</span>`;
+async function ping(name, cell) {
+  cell.innerHTML = `<span style="color:var(--muted)">testing...</span>`;
   const res = await api('/api/check', { provider: name });
   if (res.ok) {
-    cell.innerHTML = `<span class="badge ok">OK · ${res.latency_ms}ms · ${res.models_count} model</span>`;
+    cell.innerHTML = `<span class="badge ok">OK · ${res.latency_ms}ms · ${res.models_count} models</span>`;
   } else {
-    cell.innerHTML = `<span class="badge err">HATA${res.status ? ' ' + res.status : ''}</span>`;
+    cell.innerHTML = `<span class="badge err">ERROR${res.status ? ' ' + res.status : ''}</span>`;
   }
 }
 
@@ -519,26 +569,35 @@ async function searchModels() {
   const prov = document.getElementById('searchProv').value;
   const q = document.getElementById('searchQ').value.trim();
   const box = document.getElementById('modelResults');
-  box.innerHTML = `<div style="color:var(--muted);font-size:12px;">Aranıyor...</div>`;
+  box.innerHTML = `<div style="color:var(--muted);font-size:12px;">Searching...</div>`;
   const res = await api(`/api/models?provider=${encodeURIComponent(prov)}&q=${encodeURIComponent(q)}`);
   if (!res.ok) {
-    box.innerHTML = `<div style="color:var(--danger);font-size:12px;">${res.error}</div>`;
+    box.innerHTML = `<div style="color:var(--danger);font-size:12px;">${esc(res.error)}</div>`;
     return;
   }
   if (!res.models.length) {
-    box.innerHTML = `<div style="color:var(--muted);font-size:12px;">Eşleşen model bulunamadı.</div>`;
+    box.innerHTML = `<div style="color:var(--muted);font-size:12px;">No matching models found.</div>`;
     return;
   }
-  box.innerHTML = res.models.map(m => `
-    <div class="model-item">
-      <span style="font-family:monospace;">${m[0]}</span>
-      <button class="btn primary" onclick="pickModel('${prov}','${m[0].replace(/'/g, "\\'")}')">Seç</button>
-    </div>`).join('');
+  box.innerHTML = '';
+  res.models.forEach(m => {
+    const item = document.createElement('div');
+    item.className = 'model-item';
+    const span = document.createElement('span');
+    span.style.fontFamily = 'monospace';
+    span.textContent = m[0];
+    const btn = document.createElement('button');
+    btn.className = 'btn primary';
+    btn.textContent = 'Select';
+    btn.onclick = () => pickModel(prov, m[0]);
+    item.append(span, btn);
+    box.appendChild(item);
+  });
 }
 
 async function pickModel(provider, model) {
   await api('/api/model', { provider, model });
-  toast(`${provider} modeli '${model}' olarak kaydedildi`);
+  toast(`Set ${provider} model to '${model}'`);
   load();
 }
 
@@ -563,8 +622,8 @@ function applyProviderPreset() {
   document.getElementById('pvReq').checked = p.req;
   document.getElementById('pvModelPick').style.display = 'none';
   document.getElementById('pvPreviewMsg').textContent = p.req && p.env
-    ? `Ortam değişkeni: ${p.env} (sistemde tanımlıysa "Modelleri Getir" canlı listeyi çeker)`
-    : 'Yerel/anahtarsız mod. Sunucu açıksa "Modelleri Getir" ile listeyi çekebilirsin.';
+    ? `Environment variable: ${p.env} (click "Fetch Models" to load live list)`
+    : 'Local / keyless mode. Start your server and click "Fetch Models".';
 }
 
 async function fetchPreviewModels() {
@@ -572,18 +631,18 @@ async function fetchPreviewModels() {
   const api_key_env = document.getElementById('pvEnv').value.trim();
   const msg = document.getElementById('pvPreviewMsg');
   const sel = document.getElementById('pvModelPick');
-  if (!base_url) { msg.textContent = 'Önce şablon seç veya Base URL gir.'; return; }
-  msg.textContent = 'Modeller getiriliyor...';
+  if (!base_url) { msg.textContent = 'Select a preset or enter Base URL first.'; return; }
+  msg.textContent = 'Fetching models...';
   const res = await api('/api/models/preview', { base_url, api_key_env });
   if (!res.ok) {
     sel.style.display = 'none';
-    msg.textContent = 'Bağlanılamadı: ' + (res.error || 'bilinmeyen hata');
+    msg.textContent = 'Connection failed: ' + (res.error || 'unknown error');
     return;
   }
-  sel.innerHTML = `<option value="">${res.models.length} model bulundu — seç...</option>` +
-    res.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join('');
+  sel.innerHTML = `<option value="">${res.models.length} models found — pick one...</option>` +
+    res.models.map(m => `<option value="${esc(m[0])}">${esc(m[0])}</option>`).join('');
   sel.style.display = 'inline-block';
-  msg.textContent = `${res.models.length} canlı model yüklendi.`;
+  msg.textContent = `Loaded ${res.models.length} live models.`;
 }
 
 async function fetchProfileModels() {
@@ -591,14 +650,14 @@ async function fetchProfileModels() {
   const sel = document.getElementById('pfModelPick');
   if (!provider) return;
   sel.style.display = 'inline-block';
-  sel.innerHTML = `<option value="">Yükleniyor...</option>`;
+  sel.innerHTML = `<option value="">Loading...</option>`;
   const res = await api(`/api/models?provider=${encodeURIComponent(provider)}&q=`);
   if (!res.ok) {
-    sel.innerHTML = `<option value="">Hata: ${res.error}</option>`;
+    sel.innerHTML = `<option value="">Error: ${esc(res.error)}</option>`;
     return;
   }
-  sel.innerHTML = `<option value="">${res.models.length} model — seç...</option>` +
-    res.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join('');
+  sel.innerHTML = `<option value="">${res.models.length} models — pick one...</option>` +
+    res.models.map(m => `<option value="${esc(m[0])}">${esc(m[0])}</option>`).join('');
 }
 
 function toggleForm(id) {
@@ -612,19 +671,19 @@ async function addProvider() {
   const model = document.getElementById('pvModel').value.trim();
   const api_key_env = document.getElementById('pvEnv').value.trim();
   const requires_key = document.getElementById('pvReq').checked;
-  if (!name || !base_url || !model) { toast('Ad, Base URL ve Model zorunlu'); return; }
+  if (!name || !base_url || !model) { toast('Name, Base URL, and Model are required'); return; }
   const res = await api('/api/provider/add', { name, base_url, model, api_key_env, requires_key });
   if (res.ok) {
-    toast(`'${name}' eklendi`);
+    toast(`Added '${name}'`);
     document.getElementById('addProvForm').style.display = 'none';
     load();
-  } else toast(res.error || 'Hata');
+  } else toast(res.error || 'Error');
 }
 
 async function deleteProvider(name) {
-  if (!confirm(`'${name}' sağlayıcısını silmek istiyor musun?`)) return;
+  if (!confirm(`Remove provider '${name}' and any profiles linked to it?`)) return;
   await api('/api/provider/delete', { name });
-  toast(`'${name}' silindi`);
+  toast(`Removed '${name}'`);
   load();
 }
 
@@ -634,19 +693,19 @@ async function addProfile() {
   const model = document.getElementById('pfModel').value.trim();
   const reasoning_effort = document.getElementById('pfReason').value;
   const description = document.getElementById('pfDesc').value.trim();
-  if (!name || !provider || !model) { toast('Profil adı, sağlayıcı ve model zorunlu'); return; }
+  if (!name || !provider || !model) { toast('Profile name, provider, and model are required'); return; }
   const res = await api('/api/profile/add', { name, provider, model, reasoning_effort, description });
   if (res.ok) {
-    toast(`'${name}' profili eklendi`);
+    toast(`Added profile '${name}'`);
     document.getElementById('addProfileForm').style.display = 'none';
     load();
-  } else toast(res.error || 'Hata');
+  } else toast(res.error || 'Error');
 }
 
 async function deleteProfile(name) {
-  if (!confirm(`'${name}' profilini silmek istiyor musun?`)) return;
+  if (!confirm(`Remove profile '${name}'?`)) return;
   await api('/api/profile/delete', { name });
-  toast(`'${name}' silindi`);
+  toast(`Removed '${name}'`);
   load();
 }
 
@@ -753,7 +812,7 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
             base_url = str(body.get("base_url", "")).strip().rstrip("/")
             api_key_env = str(body.get("api_key_env", "")).strip()
             if not base_url:
-                self._send_json({"ok": False, "error": "Base URL gerekli"}, 400)
+                self._send_json({"ok": False, "error": "Base URL is required"}, 400)
                 return
             try:
                 tmp_cfg = {"api_key_env": api_key_env}
@@ -794,6 +853,12 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
                 cfg["fallback_chain"] = [x for x in cfg.get("fallback_chain", []) if x != name]
                 if cfg.get("default_provider") == name:
                     cfg["default_provider"] = next(iter(cfg["providers"]), "")
+                # Remove orphaned profiles linked to the deleted provider
+                profs = cfg.get("profiles") or {}
+                for pname in [k for k, v in profs.items() if v.get("provider") == name]:
+                    del profs[pname]
+                if cfg.get("default_profile") not in profs:
+                    cfg["default_profile"] = next(iter(profs), "")
                 worker.save_config(cfg, cfg_path)
             self._send_json({"ok": True})
             return

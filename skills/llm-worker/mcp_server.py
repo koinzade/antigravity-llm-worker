@@ -10,6 +10,7 @@ Strict UTF-8 stdio + ensure_ascii=True so Windows Turkish/non-UTF-8 locales neve
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,13 +25,51 @@ PLUGIN_ROOT = SCRIPT_DIR.parent.parent
 GITHUB_REPO = "koinzade/antigravity-llm-worker"
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import concurrent.futures  # noqa: E402
 import io  # noqa: E402
 import shutil  # noqa: E402
 import tempfile  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
 import urllib.request  # noqa: E402
+import uuid  # noqa: E402
 import zipfile  # noqa: E402
 import worker  # noqa: E402
 import dashboard  # noqa: E402
+
+_STDOUT_LOCK = threading.Lock()
+_TASKS_LOCK = threading.Lock()
+_ACTIVE_TASKS: dict[str, dict[str, Any]] = {}
+
+
+def _snapshot_active_tasks() -> list[dict[str, Any]]:
+    now = time.monotonic()
+    with _TASKS_LOCK:
+        return [
+            {
+                "id": tid,
+                "tool": info["tool"],
+                "target": info["target"],
+                "model": info["model"],
+                "elapsed_s": round(now - info["started_at"], 1),
+            }
+            for tid, info in _ACTIVE_TASKS.items()
+        ]
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest_dir: Path) -> None:
+    """Extract zip safely, blocking Zip Slip path traversal entries."""
+    dest_root = dest_dir.resolve()
+    for info in zf.infolist():
+        target = (dest_root / info.filename).resolve()
+        if not (target == dest_root or str(target).startswith(str(dest_root) + os.sep)):
+            raise ValueError(f"Unsafe path in archive: {info.filename}")
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
 
 
 def _parse_semver(ver: str) -> tuple[int, ...]:
@@ -60,6 +99,7 @@ def _check_github_update() -> dict[str, Any]:
     headers = {"User-Agent": f"antigravity-llm-worker/{current}", "Accept": "application/vnd.github+json"}
     latest = ""
     release_url = f"https://github.com/{GITHUB_REPO}/releases"
+    zipball_url = ""
     notes = ""
     try:
         req = urllib.request.Request(
@@ -70,6 +110,7 @@ def _check_github_update() -> dict[str, Any]:
             data = json.loads(resp.read().decode("utf-8"))
             latest = str(data.get("tag_name") or "").strip().lstrip("vV")
             release_url = str(data.get("html_url") or release_url)
+            zipball_url = str(data.get("zipball_url") or "")
             notes = str(data.get("name") or "")
     except Exception:
         try:
@@ -92,12 +133,18 @@ def _check_github_update() -> dict[str, Any]:
         "latest": latest,
         "update_available": avail,
         "release_url": release_url,
+        "zipball_url": zipball_url,
         "notes": notes,
     }
 
 
-def _apply_github_update() -> dict[str, Any]:
-    url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
+def _apply_github_update(zipball_url: str | None = None) -> dict[str, Any]:
+    url = (zipball_url or "").strip()
+    if not url:
+        check = _check_github_update()
+        url = str(check.get("zipball_url") or "")
+    if not url or not url.startswith(("https://api.github.com/", "https://github.com/")):
+        url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
     req = urllib.request.Request(url, headers={"User-Agent": f"antigravity-llm-worker/{worker.VERSION}"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -109,7 +156,7 @@ def _apply_github_update() -> dict[str, Any]:
     tmp_dir = Path(tempfile.mkdtemp(prefix="llm_worker_upd_"))
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-            zf.extractall(tmp_dir)
+            _safe_extract_zip(zf, tmp_dir)
         roots = [p for p in tmp_dir.iterdir() if p.is_dir()]
         if not roots:
             return {"ok": False, "error": "Invalid archive structure."}
@@ -318,6 +365,18 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   .badge.err { background: rgba(244,108,108,0.16); color: var(--danger); }
   .badge.opt { background: rgba(240,180,76,0.16); color: var(--warn); }
   .msg { font-size: 11px; color: var(--accent); min-height: 15px; }
+  .running-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: linear-gradient(90deg, rgba(56,211,159,0.12), rgba(88,166,255,0.10));
+    border: 1px solid rgba(56,211,159,0.32); border-radius: 10px; padding: 8px 11px;
+    font-size: 11.5px;
+  }
+  .running-bar.open { display: flex; }
+  .spin {
+    width: 9px; height: 9px; border-radius: 50%; border: 2px solid rgba(56,211,159,0.25);
+    border-top-color: var(--accent); animation: sp 0.8s linear infinite; display: inline-block;
+  }
+  @keyframes sp { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -335,6 +394,8 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       <button class="btn" id="toggleBtn">Disable</button>
     </div>
   </div>
+
+  <div id="runningBar" class="running-bar" aria-live="polite"></div>
 
   <div class="card">
     <div class="between" style="margin-bottom:10px;">
@@ -405,7 +466,13 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <div class="lbl">Recent Tasks</div>
+      <div class="between" style="margin-bottom:0;">
+        <span class="lbl">Recent Tasks</span>
+        <div class="row">
+          <button type="button" class="btn sm" id="exportCsvBtn" title="Copy recent tasks as CSV">Export CSV</button>
+          <button type="button" class="btn sm" id="clearLogsBtn" title="Clear local usage logs">Clear Logs</button>
+        </div>
+      </div>
       <div class="tbl-wrap">
         <table class="dt">
           <thead>
@@ -791,6 +858,20 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     const upd = document.getElementById("lastUpd");
     if (upd) upd.textContent = "Updated " + new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
+    const rb = document.getElementById("runningBar");
+    const activeTasks = Array.isArray(s.active_tasks) ? s.active_tasks : [];
+    if (activeTasks.length) {
+      const items = activeTasks.map(t => {
+        const tgt = t.target ? ` on <code>${esc(t.target)}</code>` : "";
+        return `<span class="row"><span class="spin"></span><strong>${esc(t.tool)}</strong>${tgt} <span style="color:var(--blue);font-family:monospace;font-size:10.5px;">${esc(t.model)}</span> <span style="color:var(--muted);">${Number(t.elapsed_s || 0).toFixed(1)}s</span></span>`;
+      }).join("");
+      rb.innerHTML = items;
+      rb.classList.add("open");
+    } else {
+      rb.classList.remove("open");
+      rb.innerHTML = "";
+    }
+
     const pr = document.getElementById("providers");
     const pfProv = document.getElementById("pfProv");
     const prevProv = pfProv.value;
@@ -805,11 +886,30 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       pfProv.appendChild(opt);
       const keyBadge = p.key_set
         ? `<span class="badge ok">SET</span>`
-        : (p.requires_key ? `<span class="badge err">${p.api_key_env}</span>` : `<span class="badge opt">optional</span>`);
+        : (p.requires_key ? `<span class="badge err">${esc(p.api_key_env)}</span>` : `<span class="badge opt">optional</span>`);
       const row = document.createElement("div");
       row.className = "pv-row";
-      row.innerHTML = `<div><strong>${name}</strong> <span style="color:var(--blue);font-family:monospace;font-size:11px;">${p.model}</span> ${keyBadge} <span id="ping-${name}"></span></div>` +
-        `<div class="row"><button class="btn sm" onclick="pingProv('${name}')">Test</button><button class="btn sm" onclick="delProvider('${name}')">Remove</button></div>`;
+      const left = document.createElement("div");
+      left.innerHTML = `<strong>${esc(name)}</strong> <span style="color:var(--blue);font-family:monospace;font-size:11px;">${esc(p.model)}</span> ${keyBadge} `;
+      const pingSpan = document.createElement("span");
+      pingSpan.className = "ping-slot";
+      left.appendChild(pingSpan);
+      const right = document.createElement("div");
+      right.className = "row";
+      const bPing = document.createElement("button");
+      bPing.className = "btn sm"; bPing.textContent = "Test";
+      bPing.onclick = async () => {
+        pingSpan.innerHTML = `<span class="badge opt">testing...</span>`;
+        const data = parseRes(await callTool("worker_app_ping", { provider: name }));
+        pingSpan.innerHTML = data && data.ok
+          ? `<span class="badge ok">OK ${data.latency_ms}ms (${data.models_count})</span>`
+          : `<span class="badge err">ERROR</span>`;
+      };
+      const bDel = document.createElement("button");
+      bDel.className = "btn sm"; bDel.textContent = "Remove";
+      bDel.onclick = () => delProvider(name);
+      right.append(bPing, bDel);
+      row.append(left, right);
       pr.appendChild(row);
     });
 
@@ -820,9 +920,21 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     pfEntries.forEach(([name, p]) => {
       const d = document.createElement("div");
       d.className = "pcard" + (name === s.default_profile ? " active" : "");
-      d.innerHTML = `<div class="pn"><span>${name}</span><button class="btn sm" onclick="event.stopPropagation();delProfile('${name}')">Remove</button></div>` +
-        `<div class="pm">${p.provider}/${p.model}</div>` +
-        `<div class="pd">reasoning: ${p.reasoning_effort || "auto"}${p.description ? " · " + p.description : ""}</div>`;
+      const head = document.createElement("div");
+      head.className = "pn";
+      const titleSpan = document.createElement("span");
+      titleSpan.textContent = name;
+      const bDel = document.createElement("button");
+      bDel.className = "btn sm"; bDel.textContent = "Remove";
+      bDel.onclick = (e) => { e.stopPropagation(); delProfile(name); };
+      head.append(titleSpan, bDel);
+      const pm = document.createElement("div");
+      pm.className = "pm";
+      pm.textContent = `${p.provider}/${p.model}`;
+      const pd = document.createElement("div");
+      pd.className = "pd";
+      pd.textContent = `reasoning: ${p.reasoning_effort || "auto"}${p.description ? " · " + p.description : ""}`;
+      d.append(head, pm, pd);
       d.onclick = async () => {
         render(parseRes(await callTool("worker_set_mode", { default_profile: name })));
         setMsg("Active profile: " + name);
@@ -843,6 +955,33 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   document.getElementById("viewSimple").onclick = () => applyViewMode("simple");
   document.getElementById("viewDetail").onclick = () => applyViewMode("detail");
   document.getElementById("refreshBtn").onclick = () => { refresh(); setMsg("Refreshed"); };
+  document.getElementById("clearLogsBtn").onclick = async () => {
+    const res = parseRes(await callTool("worker_app_clear_logs", {}));
+    render(res);
+    setMsg("Usage logs cleared.");
+  };
+  document.getElementById("exportCsvBtn").onclick = async () => {
+    const rows = (current && current.stats && current.stats.recent) || [];
+    if (!rows.length) { setMsg("No tasks to export."); return; }
+    const header = "index,timestamp,provider,model,prompt_tokens,completion_tokens,elapsed_s,cost,type";
+    const lines = rows.map(r => {
+      const kind = r.patch_mode ? "patch" : (r.wrote_file ? "file" : "ask");
+      return [r.index, r.ts, r.provider, r.model, r.prompt_tokens, r.completion_tokens, r.elapsed_s, r.cost, kind]
+        .map(v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(",");
+    });
+    const csv = [header, ...lines].join("\n");
+    try {
+      await navigator.clipboard.writeText(csv);
+      setMsg(`Copied ${rows.length} rows as CSV to clipboard.`);
+    } catch (e) {
+      const blob = new Blob([csv], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "llm-worker-usage.csv";
+      a.click();
+      setMsg(`Downloaded CSV (${rows.length} rows).`);
+    }
+  };
   applyViewMode(viewMode);
 
   let latestUpdate = null;
@@ -852,7 +991,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       updateBtn.disabled = true;
       updateBtn.textContent = "Updating...";
       try {
-        const res = parseRes(await callTool("worker_app_apply_update", {}));
+        const res = parseRes(await callTool("worker_app_apply_update", { zipball_url: latestUpdate.zipball_url || "" }));
         if (res && res.ok) {
           updateBtn.textContent = "✓ Updated";
           updateBtn.classList.remove("primary");
@@ -1022,17 +1161,22 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "worker_app_fetch_models", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
     {"name": "worker_app_check_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
     {"name": "worker_app_apply_update", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_clear_logs", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
 ]
 
 
 def _reply(msg_id: Any, result: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}, ensure_ascii=True) + "\n")
-    sys.stdout.flush()
+    line = json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}, ensure_ascii=True) + "\n"
+    with _STDOUT_LOCK:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 def _error(msg_id: Any, code: int, message: str) -> None:
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}, ensure_ascii=True) + "\n")
-    sys.stdout.flush()
+    line = json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}, ensure_ascii=True) + "\n"
+    with _STDOUT_LOCK:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 def _text_result(text: str, is_error: bool = False, structured: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1046,7 +1190,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     cfg, cfg_path = worker.load_config()
 
     if name in ("worker_status", "worker_dashboard"):
-        status = dashboard.build_status_payload()
+        status = dashboard.build_status_payload(active_tasks=_snapshot_active_tasks())
         summary = (
             f"llm-worker v{status['version']} is {'ENABLED' if status['enabled'] else 'DISABLED'} "
             f"(profile={status['default_profile']}, provider={status['default_provider']}, "
@@ -1102,8 +1246,13 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             cfg["fallback_chain"] = [x for x in cfg.get("fallback_chain", []) if x != pname]
             if cfg.get("default_provider") == pname:
                 cfg["default_provider"] = next(iter(cfg["providers"]), "")
+            profs = cfg.get("profiles") or {}
+            for k in [pk for pk, pv in profs.items() if pv.get("provider") == pname]:
+                del profs[k]
+            if cfg.get("default_profile") not in profs:
+                cfg["default_profile"] = next(iter(profs), "")
             worker.save_config(cfg, cfg_path)
-        return _text_result(f"Deleted provider {pname}", structured=dashboard.build_status_payload())
+        return _text_result(f"Deleted provider {pname}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
     if name == "worker_app_save_profile":
         name_p = str(args.get("name", "")).strip()
@@ -1142,8 +1291,12 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _text_result(json.dumps(res), structured=res)
 
     if name == "worker_app_apply_update":
-        res = _apply_github_update()
+        res = _apply_github_update(args.get("zipball_url"))
         return _text_result(json.dumps(res), structured=res)
+
+    if name == "worker_app_clear_logs":
+        dashboard.clear_usage_logs()
+        return _text_result("Cleared usage logs", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
     if name == "worker_app_fetch_models":
         prov = str(args.get("provider", "")).strip()
@@ -1161,36 +1314,60 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _text_result(json.dumps(payload), structured=payload)
 
     if name == "worker_ask":
-        res = worker.run_task(
-            cfg=cfg,
-            prompt=str(args.get("prompt", "")),
-            files=args.get("files") or [],
-            profile_arg=args.get("profile"),
-            provider_arg=args.get("provider"),
-            model_arg=args.get("model"),
-            reasoning_effort_arg=args.get("reasoning_effort"),
-            use_fallback=bool(args.get("fallback", True)),
-        )
+        tid = uuid.uuid4().hex[:8]
+        prof = (cfg.get("profiles") or {}).get(args.get("profile") or cfg.get("default_profile", ""), {})
+        model_lbl = args.get("model") or prof.get("model") or cfg.get("default_profile") or "worker"
+        with _TASKS_LOCK:
+            _ACTIVE_TASKS[tid] = {"tool": "worker_ask", "target": "", "model": str(model_lbl), "started_at": time.monotonic()}
+        try:
+            res = worker.run_task(
+                cfg=cfg,
+                prompt=str(args.get("prompt", "")),
+                files=args.get("files") or [],
+                profile_arg=args.get("profile"),
+                provider_arg=args.get("provider"),
+                model_arg=args.get("model"),
+                reasoning_effort_arg=args.get("reasoning_effort"),
+                use_fallback=bool(args.get("fallback", True)),
+            )
+        finally:
+            with _TASKS_LOCK:
+                _ACTIVE_TASKS.pop(tid, None)
         if not res["ok"]:
             return _text_result(res.get("error", "Worker failed"), is_error=True)
         meta = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s]"
         return _text_result(f"{meta}\n\n{res['output']}")
 
     if name == "worker_edit":
-        res = worker.run_task(
-            cfg=cfg,
-            prompt=str(args.get("prompt", "")),
-            files=args.get("files") or [args["write_path"]],
-            write_path=args["write_path"],
-            patch_mode=bool(args.get("patch", False)),
-            dry_run=bool(args.get("dry_run", False)),
-            backup=bool(args.get("backup", False)),
-            profile_arg=args.get("profile"),
-            provider_arg=args.get("provider"),
-            model_arg=args.get("model"),
-            reasoning_effort_arg=args.get("reasoning_effort"),
-            use_fallback=bool(args.get("fallback", True)),
-        )
+        write_path = str(args["write_path"])
+        raw_files = args.get("files")
+        if raw_files is not None:
+            ctx_files = list(raw_files)
+        else:
+            ctx_files = [write_path] if Path(write_path).exists() else []
+        tid = uuid.uuid4().hex[:8]
+        prof = (cfg.get("profiles") or {}).get(args.get("profile") or cfg.get("default_profile", ""), {})
+        model_lbl = args.get("model") or prof.get("model") or cfg.get("default_profile") or "worker"
+        with _TASKS_LOCK:
+            _ACTIVE_TASKS[tid] = {"tool": "worker_edit", "target": Path(write_path).name, "model": str(model_lbl), "started_at": time.monotonic()}
+        try:
+            res = worker.run_task(
+                cfg=cfg,
+                prompt=str(args.get("prompt", "")),
+                files=ctx_files,
+                write_path=write_path,
+                patch_mode=bool(args.get("patch", False)),
+                dry_run=bool(args.get("dry_run", False)),
+                backup=bool(args.get("backup", False)),
+                profile_arg=args.get("profile"),
+                provider_arg=args.get("provider"),
+                model_arg=args.get("model"),
+                reasoning_effort_arg=args.get("reasoning_effort"),
+                use_fallback=bool(args.get("fallback", True)),
+            )
+        finally:
+            with _TASKS_LOCK:
+                _ACTIVE_TASKS.pop(tid, None)
         if not res["ok"]:
             return _text_result(res.get("error", "Worker edit failed"), is_error=True)
         header = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s | blocks={res['applied_blocks']}]"
@@ -1202,60 +1379,68 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+
+    def _run_tool(mid: Any, tname: str, targs: dict[str, Any]) -> None:
         try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+            out = handle_tool_call(tname, targs)
+            _reply(mid, out)
+        except Exception as e:
+            _reply(mid, _text_result(f"Internal error: {e}", is_error=True))
 
-        msg_id = msg.get("id")
-        method = msg.get("method", "")
-        params = msg.get("params") or {}
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
 
-        if method == "initialize":
-            _reply(
-                msg_id,
-                {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {}, "resources": {}},
-                    "serverInfo": {"name": "antigravity-llm-worker", "version": worker.VERSION},
-                },
-            )
-        elif method.startswith("notifications/"):
-            continue
-        elif method == "tools/list":
-            _reply(msg_id, {"tools": TOOLS})
-        elif method == "resources/list":
-            _reply(msg_id, {"resources": RESOURCES})
-        elif method == "resources/read":
-            uri = str(params.get("uri", ""))
-            if uri == APP_URI:
+            msg_id = msg.get("id")
+            method = msg.get("method", "")
+            params = msg.get("params") or {}
+
+            if method == "initialize":
                 _reply(
                     msg_id,
                     {
-                        "contents": [
-                            {
-                                "uri": APP_URI,
-                                "mimeType": APP_MIME,
-                                "text": MCP_APP_HTML,
-                                "_meta": {"ui": {"prefersBorder": False}},
-                            }
-                        ]
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}, "resources": {}},
+                        "serverInfo": {"name": "antigravity-llm-worker", "version": worker.VERSION},
                     },
                 )
-            else:
-                _error(msg_id, -32002, f"Resource not found: {uri}")
-        elif method == "tools/call":
-            try:
-                out = handle_tool_call(str(params.get("name", "")), params.get("arguments") or {})
-                _reply(msg_id, out)
-            except Exception as e:
-                _reply(msg_id, _text_result(f"Internal error: {e}", is_error=True))
-        elif msg_id is not None:
-            _error(msg_id, -32601, f"Method not found: {method}")
+            elif method.startswith("notifications/"):
+                continue
+            elif method == "tools/list":
+                _reply(msg_id, {"tools": TOOLS})
+            elif method == "resources/list":
+                _reply(msg_id, {"resources": RESOURCES})
+            elif method == "resources/read":
+                uri = str(params.get("uri", ""))
+                if uri == APP_URI:
+                    _reply(
+                        msg_id,
+                        {
+                            "contents": [
+                                {
+                                    "uri": APP_URI,
+                                    "mimeType": APP_MIME,
+                                    "text": MCP_APP_HTML,
+                                    "_meta": {"ui": {"prefersBorder": False}},
+                                }
+                            ]
+                        },
+                    )
+                else:
+                    _error(msg_id, -32002, f"Resource not found: {uri}")
+            elif method == "tools/call":
+                pool.submit(_run_tool, msg_id, str(params.get("name", "")), params.get("arguments") or {})
+            elif msg_id is not None:
+                _error(msg_id, -32601, f"Method not found: {method}")
+    finally:
+        pool.shutdown(wait=True)
     return 0
 
 
