@@ -1,157 +1,111 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="LLM Worker Logo" width="76" />
+  <img src="assets/logo.svg" width="84" alt="Sidekick Logo" />
 </p>
 
-<h1 align="center">LLM Worker for Antigravity</h1>
+<h1 align="center">Sidekick</h1>
 
 <p align="center">
-  <strong>Save your Antigravity quota by delegating routine coding, patching, summaries, and reviews to Local LLMs or any OpenAI-compatible API — with a live visual control panel built right into the side pane.</strong>
+  <strong>Multi-Model Worker for AI Agents</strong><br/>
+  Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>OpenAI Codex</strong>, and any local or cloud OpenAI-compatible endpoint.
 </p>
 
 <p align="center">
-  <a href="https://github.com/koinzade/antigravity-llm-worker/releases/latest">
-    <img src="https://img.shields.io/badge/release-v1.4.1-38d39f?style=flat-square" alt="Release v1.4.1" />
-  </a>
-  <img src="https://img.shields.io/badge/dependencies-zero%20(Python%203.9%2B)-58a6ff?style=flat-square" alt="Zero dependencies" />
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-a78bfa?style=flat-square" alt="Cross-platform" />
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-f0b44c?style=flat-square" alt="MIT License" />
-  </a>
-  <a href="https://github.com/sponsors/koinzade">
-    <img src="https://img.shields.io/badge/sponsor-%E2%99%A5-ea4aaa?style=flat-square" alt="Sponsor" />
-  </a>
+  <img src="assets/dashboard-simple.png" width="48%" alt="Sidekick Simple View" />
+  <img src="assets/dashboard-detail.png" width="48%" alt="Sidekick Detail View" />
 </p>
 
 ---
 
-## What Is LLM Worker?
+## Why Sidekick?
 
-**LLM Worker** turns Antigravity into a smart **lead engineer + fast worker** team.
+Your primary coding agent (**Antigravity**, **Claude Code**, or **Codex**) is great at planning, architecture, and verification — but using it for every routine edit, summary, translation, or review burns quota fast.
 
-- **Antigravity** stays in charge of planning, architecture, critical reasoning, and final verification.
-- **LLM Worker** handles the heavy, repetitive work — writing boilerplate, editing files, applying patches, summarizing logs, classifying text, brainstorming, and doing independent code reviews — using **your own Local LLM** (Ollama, LM Studio) or **low-cost OpenAI-compatible APIs** (OpenRouter, DeepSeek, OpenAI, Groq, Together).
-- Every task, token count, speed (`tok/s`), and cost is tracked in real time inside Antigravity's built-in **side-pane dashboard**.
-
-> **Result:** Faster iterations, lower quota burn, full control over which model does what, and zero external Python dependencies.
+**Sidekick** lets your lead agent keep control of quality while delegating routine work to:
+- **Local LLMs** — Ollama, LM Studio, vLLM, Basalt, llama.cpp *(FREE, private, zero API cost)*
+- **Cloud APIs** — OpenRouter, DeepSeek, OpenAI, Groq, Together AI, or any custom OpenAI-compatible URL
 
 ---
 
-## Screenshots
+## How It Works (Automatic vs Manual)
 
-### Detailed View — Live Charts, Model Breakdown & Task Log
-Track every single call with 4 KPI cards, an **Input / Output donut chart**, a **stacked task token bar chart** (hover any bar for details), **per-model share bars**, and a complete **Recent Tasks** table.
+### 1. Automatic Delegation (Zero Setup After Install)
+You don't need to remember any special commands. Once installed, your lead agent **automatically** routes routine tasks (file edits, patching, test generation, summarization, classification, independent reviews) to your active Sidekick model.
 
-![LLM Worker Detail View](assets/dashboard-detail.png)
-
-### Simple View — Clean Overview & Quick Controls
-Toggle to **Simple** anytime for a compact summary while managing providers, switching active profiles, toggling **ACTIVE / DISABLED**, or checking for updates.
-
-![LLM Worker Simple View](assets/dashboard-simple.png)
-
----
-
-## Key Features
-
-- **Built-in Live Side-Pane Dashboard**
-  - Auto-refreshes every 3 seconds (`● Live`) plus a manual **↻ Refresh** button.
-  - **Live running-task banner** showing active `worker_ask` / `worker_edit` jobs in real time (non-blocking concurrent MCP server).
-  - **Simple / Detail** view toggle (saved in `localStorage`), **Export CSV**, and **Clear Logs**.
-  - Inline SVG charts — no CDNs, no Node build step, works offline.
-- **In-Panel GitHub Update Checker**
-  - Click **↑ Updates** directly inside the panel to check the latest GitHub release and install updates from the release archive with Zip Slip path validation.
-  - Automatically **preserves** your personal `config.json`, `mcp_config.json`, and `logs/` usage history.
-- **Zero Dependencies**
-  - Pure Python 3.9+ standard library (`urllib`, `json`, `zipfile`, `threading`).
-- **Multi-Provider & Model Profiles**
-  - Supports **OpenRouter**, **Ollama (Local)**, **LM Studio (Local)**, **DeepSeek**, **OpenAI**, **Groq**, **Together AI**, or any custom OpenAI-compatible endpoint.
-  - Switch between named profiles (`deepseek`, `local`, `fast`, etc.) or test connectivity directly from the panel.
-- **Smart Delegation & Safety**
-  - Search/Replace patch mode (`--patch`) for token-efficient edits on large files.
-  - Parallel batch execution (`--batch`) and live SSE streaming (`--stream`).
-  - API keys are read **strictly from environment variables** — never stored in this repo.
-  - Antigravity independently reviews and verifies every worker output before accepting it.
+### 2. Explicit Invocation (Ask Directly)
+Want a specific task handled **only** by Sidekick? Just mention it in plain language:
+- *"Write this helper function with Sidekick."*
+- *"Summarize this file using Sidekick."*
+- *"Have Sidekick review `app.py` for edge cases."*
+- *"Open the Sidekick control panel."*
 
 ---
 
-## Quick Install
+## Quick Start
 
-### One-Command Install (Recommended)
+### Option A: Antigravity (Plugin + Built-in Side Pane)
+1. Clone or extract this repo into your Antigravity plugins folder (`~/.gemini/config/plugins/`).
+2. Restart Antigravity.
+3. Ask: **"Open the Sidekick control panel"** — the live visual panel opens directly inside Antigravity's side pane.
 
-**Windows (PowerShell):**
-```powershell
-irm https://raw.githubusercontent.com/koinzade/antigravity-llm-worker/main/scripts/install.ps1 | iex
-```
+### Option B: Standalone Web Dashboard (Any Platform)
+- **Windows:** Double-click **`Launch Dashboard.bat`**
+  - Opens the dashboard silently in your browser/app window and **automatically closes the terminal**.
+- **macOS / Linux:** Run `./launch-dashboard.sh`
+- Dashboard runs locally at `http://127.0.0.1:8787` and includes **1-Click `↑ Updates`** from GitHub.
 
-**macOS / Linux:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/koinzade/antigravity-llm-worker/main/scripts/install.sh | bash
-```
-
-*(Both scripts automatically configure `mcp_config.json` and preserve existing `config.json` and `logs/` on re-runs.)*
-
-### Manual Install
-
-**Windows (PowerShell):**
-```powershell
-git clone https://github.com/koinzade/antigravity-llm-worker.git "$env:USERPROFILE\.gemini\config\plugins\llm-worker"
-```
-
-**macOS / Linux:**
-```bash
-git clone https://github.com/koinzade/antigravity-llm-worker.git ~/.gemini/config/plugins/llm-worker
-```
-
-Then copy `mcp_config.example.json` to `mcp_config.json` inside the plugin folder and replace `<USER_HOME>` with your home directory path.
-
-### Set Your API Key (if using a cloud provider)
-
-Set your provider's API key as an environment variable (for example `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY`). Local providers like **Ollama** and **LM Studio** work without a key.
-
-Then enable **LLM Worker** in Antigravity's **Plugins Manager** and open the side-pane dashboard to add your provider and active profile.
+### Option C: Claude Code, Codex & Other Agents (Skill / MCP)
+Sidekick ships with ready-to-use adapters and **1-Click setup** right inside the dashboard under **Platform Integrations**:
+- **Claude Code:** Uses `.claude-plugin/` and `adapters/claude/CLAUDE.md`
+- **OpenAI Codex:** Uses `adapters/codex/config.toml.example`
+- **CLI fallback:** Any agent or terminal can run `python skills/llm-worker/worker.py --prompt "..."` directly.
 
 ---
 
-## Updating
+## Adding a Local LLM (Beginner-Friendly)
 
-You have two easy ways to update:
-
-1. **From inside Antigravity:** Open the **LLM Worker** panel, click **↑ Updates**, then click **Install vX.Y.Z**. Your `config.json`, `mcp_config.json`, and `logs/` are preserved automatically. Toggle the plugin **Off → On** to reload.
-2. **With Git:**
-   ```bash
-   cd ~/.gemini/config/plugins/llm-worker
-   git pull
-   ```
-
----
-
-## Included Files
-
-| Path | Purpose |
-| :--- | :--- |
-| `plugin.json` | Antigravity plugin manifest & metadata |
-| `rules/AGENTS.md` | Automatic delegation & verification rules |
-| `skills/llm-worker/SKILL.md` | Skill guide for CLI & MCP usage |
-| `skills/llm-worker/worker.py` | Core zero-dependency LLM worker CLI |
-| `skills/llm-worker/dashboard.py` | Stats aggregation & provider health checks |
-| `skills/llm-worker/mcp_server.py` | MCP server + live visual side-pane UI |
-| `mcp_config.example.json` | Portable template for MCP server config |
-| `scripts/install.ps1`, `install.sh` | Safe cross-platform installer & updater scripts |
-| `tests/test_worker.py` | Unit tests for core, patching, caching, and security |
-| `assets/` | Logo and dashboard screenshots |
-| `LICENSE` | MIT License |
-
-## Running Tests
-
-```bash
-python -m unittest discover -s tests -v
-```
+1. Open **Sidekick** (Antigravity side pane or Web Dashboard).
+2. Under **1. Providers**, click **`+ Add Provider`**.
+3. Pick a preset (`Ollama`, `LM Studio`, `Custom URL`, etc.) or paste your **`Base URL`** (e.g. `https://your-server/v1`).
+4. Paste your **API Key directly** (`sk-...` or `Bearer sk-...`) **OR** an environment variable name (`LOCAL_LLM_API_KEY`). Both work out of the box.
+5. **Models auto-load!**
+   - Once you enter a valid URL (and key if needed), Sidekick automatically queries `/v1/models`.
+   - If the server exposes **1 model**, it is **auto-selected** for you.
+   - If there are multiple models, pick from the dropdown — you never need to memorize exact model IDs.
+6. Set **`Timeout (s)`** if your local GPU unloads models when idle *(default: `180s`, configurable `10–900s` per provider)*.
+7. **Pricing & Local Toggle:**
+   - Check **`Local LLM (FREE)`** → cost is always logged as **`FREE`** (`$0.0000`) so it never mixes into your real cloud spend.
+   - Leave unchecked for custom cloud APIs → optionally enter **`Input $/1M`** and **`Output $/1M`** to track accurate cost in the dashboard.
+8. Click **`Save`**, then click the model card under **2. Active Model** to activate it.
 
 ---
 
-## Support
+## Reasoning / Thinking Modes
 
-If **LLM Worker** saved your Antigravity quota or sped up your workflow:
+Right at the top of both panels, pick how Sidekick handles thinking/reasoning across **every** provider:
 
-- ⭐ **Star the repository** to help other developers discover it
-- ♥ **Sponsor development** via [GitHub Sponsors](https://github.com/sponsors/koinzade)
-- Share feedback, bug reports, or ideas in [Issues](https://github.com/koinzade/antigravity-llm-worker/issues)
+| Mode | Behavior |
+|---|---|
+| **`Auto`** *(default)* | Lead agent (or Sidekick fallback) picks effort based on task difficulty |
+| **`Off`** | Disables thinking for fastest responses |
+| **`Low` / `Medium` / `High` / `Max`** | Forces that reasoning level globally (overrides the agent) |
+
+Sidekick automatically adapts the wire format per provider (`openrouter` → `reasoning`, `ollama` → `think`, `openai` & OpenAI-compatible local servers like vLLM/Basalt → `reasoning_effort`) and automatically retries once without the field if a server returns `400`.
+
+---
+
+## Accurate Speed & Cost Tracking
+
+- **Real Decode Speed (`t/s`):** When your server reports `timings.predicted_per_second` (Basalt, llama.cpp, vLLM), Sidekick logs and displays the **true decode speed** (`gen_tps`) instead of skewing it with cold-start VRAM load time.
+- **Clean Cost Accounting:** Local LLMs are labeled **`FREE`** (`$0.0000`). Cloud APIs report native API cost (e.g. OpenRouter), optional manual `$/1M` rates, or fallback estimates.
+
+---
+
+## Updates
+
+Click **`↑ Updates`** in either the **Antigravity Side Pane** or the **Web Dashboard** to check GitHub for new releases and apply updates with one click.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +29,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import worker  # noqa: E402
+import integrations  # noqa: E402
 
 
 _STATS_CACHE: dict[str, Any] = {"path": None, "sig": None, "data": None}
@@ -110,6 +112,8 @@ def collect_stats(log_path: Path = worker.DEFAULT_LOG_PATH) -> dict[str, Any]:
             "total_tokens": p_tok + c_tok,
             "cost": round(cost, 6),
             "cost_estimated": bool(rec.get("cost_estimated", False)),
+            "cost_source": rec.get("cost_source", ""),
+            "gen_tps": round(float(rec.get("gen_tps") or 0.0), 1),
             "elapsed_s": round(elapsed_s, 2),
             "finish_reason": rec.get("finish_reason", ""),
             "patch_mode": bool(rec.get("patch_mode", False)),
@@ -148,6 +152,10 @@ def build_status_payload(active_tasks: list[dict[str, Any]] | None = None) -> di
             "api_key_env": env_name,
             "requires_key": bool(info.get("requires_key", False)),
             "key_set": bool(val),
+            "timeout": int(info.get("timeout") or 180),
+            "is_local": bool(info.get("is_local", False)),
+            "input_price_per_m": info.get("input_price_per_m"),
+            "output_price_per_m": info.get("output_price_per_m"),
         }
     return {
         "version": worker.VERSION,
@@ -155,6 +163,7 @@ def build_status_payload(active_tasks: list[dict[str, Any]] | None = None) -> di
         "config_file": str(cfg_path) if cfg_path else "built-in defaults",
         "default_profile": cfg.get("default_profile", ""),
         "default_provider": cfg.get("default_provider", ""),
+        "default_reasoning_effort": cfg.get("default_reasoning_effort", "auto"),
         "fallback_chain": cfg.get("fallback_chain", []),
         "providers": providers_out,
         "profiles": cfg.get("profiles") or {},
@@ -197,7 +206,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LLM Worker Control Panel</title>
+<title>Sidekick — Multi-Model Worker</title>
 <style>
   :root {
     --bg: #0b1016;
@@ -314,13 +323,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <div class="container">
   <div class="header">
     <div class="brand">
-      <div class="logo">LW</div>
+      <svg width="36" height="36" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;border-radius:10px;">
+        <defs><linearGradient id="lwg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38d39f"/><stop offset="100%" stop-color="#2a8bf2"/></linearGradient></defs>
+        <rect width="64" height="64" rx="16" fill="url(#lwg)"/>
+        <rect x="12" y="16" width="16" height="32" rx="4" fill="#07131a" fill-opacity="0.88"/>
+        <rect x="36" y="16" width="16" height="14" rx="4" fill="#07131a" fill-opacity="0.88"/>
+        <rect x="36" y="34" width="16" height="14" rx="4" fill="#07131a" fill-opacity="0.88"/>
+        <path d="M28 23h8M28 41h8" stroke="#eaf6ff" stroke-width="3" stroke-linecap="round"/>
+      </svg>
       <div>
-        <h1>antigravity-llm-worker <span id="ver" style="color:var(--muted);font-weight:500;font-size:12px;"></span></h1>
-        <div class="sub" id="cfgPath">Loading...</div>
+        <h1>Sidekick <span id="ver" style="color:var(--muted);font-weight:500;font-size:12px;"></span></h1>
+        <div class="sub">Multi-Model Worker for AI Agents <span id="cfgPath" style="opacity:.6;font-size:10.5px;"></span></div>
       </div>
     </div>
     <div class="toggle-wrap">
+      <button class="btn" id="updateBtn" onclick="checkUpdates()" title="Check GitHub for updates">↑ Updates</button>
       <span id="statePill" class="pill on">ACTIVE</span>
       <div id="enableSwitch" class="switch on" title="Enable / Disable"></div>
     </div>
@@ -331,6 +348,16 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card"><div class="stat-val" id="sTokens">0</div><div class="stat-lbl">Total Tokens</div></div>
     <div class="card"><div class="stat-val" id="sCost">$0.0000</div><div class="stat-lbl">Total Cost</div></div>
     <div class="card"><div class="stat-val" id="sFallback" style="font-size:15px;padding-top:6px;">-</div><div class="stat-lbl">Fallback Chain</div></div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h2 style="margin:0 0 2px;">Reasoning / Thinking Effort</h2>
+        <div id="reasonHint" style="font-size:12px;color:var(--muted);">Auto: lead agent / worker selects thinking level by task difficulty.</div>
+      </div>
+      <div id="reasonBtns" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    </div>
   </div>
 
   <div class="card">
@@ -352,14 +379,20 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           <option value="custom">Custom URL</option>
         </select>
         <input id="pvName" placeholder="Name (e.g. openrouter)" style="width:140px;">
-        <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:220px;">
-        <input id="pvEnv" placeholder="API Key env (blank for local)" style="width:200px;">
+        <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:220px;" oninput="scheduleAutoFetchModels()" onblur="scheduleAutoFetchModels(true)">
+        <input id="pvEnv" placeholder="API Key or env var (optional)" style="width:220px;" oninput="scheduleAutoFetchModels()" onblur="scheduleAutoFetchModels(true)">
         <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
           <input type="checkbox" id="pvReq"> Key required
         </label>
       </div>
       <div class="row">
         <input id="pvModel" placeholder="Model ID (or fetch live)" style="flex:1;min-width:220px;">
+        <input id="pvTimeout" type="number" min="10" max="900" placeholder="Timeout s (180)" title="Request timeout in seconds (default: 180)" style="width:130px;">
+        <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+          <input type="checkbox" id="pvLocal" onchange="togglePriceInputs()"> Local LLM (FREE)
+        </label>
+        <input id="pvInPrice" type="number" step="0.01" min="0" placeholder="In $/1M" title="Optional manual input cost per 1M tokens" style="width:95px;">
+        <input id="pvOutPrice" type="number" step="0.01" min="0" placeholder="Out $/1M" title="Optional manual output cost per 1M tokens" style="width:95px;">
         <button class="btn" type="button" onclick="fetchPreviewModels()">Fetch Models</button>
         <select id="pvModelPick" style="display:none;max-width:280px;" onchange="if(this.value) document.getElementById('pvModel').value=this.value;"></select>
         <button class="btn primary" onclick="addProvider()">Save</button>
@@ -369,7 +402,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div style="overflow-x:auto;">
       <table>
         <thead>
-          <tr><th>Provider</th><th>Model</th><th>Key</th><th>Status</th><th>Actions</th></tr>
+          <tr><th>Provider</th><th>Model</th><th>Key</th><th>Timeout</th><th>Status</th><th>Actions</th></tr>
         </thead>
         <tbody id="providersBody"></tbody>
       </table>
@@ -378,30 +411,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h2 style="margin:0;">2. Profiles (Active Model for Antigravity)</h2>
-      <button class="btn primary" onclick="toggleForm('addProfileForm')">+ Add Profile</button>
+      <h2 style="margin:0;">2. Active Model (Click to Switch)</h2>
+      <span id="activeModelHint" style="font-size:11.5px;color:var(--muted);">Selected model is used for all delegated tasks</span>
     </div>
-    <div id="addProfileForm" style="display:none;margin-bottom:12px;padding:12px;border:1px solid var(--card-border);border-radius:10px;background:rgba(255,255,255,0.02);">
-      <div class="row" style="margin-bottom:8px;">
-        <input id="pfName" placeholder="Profile name (e.g. coder)" style="width:150px;">
-        <select id="pfProv"></select>
-        <input id="pfModel" placeholder="Model ID" style="flex:1;min-width:190px;">
-        <button class="btn" type="button" onclick="fetchProfileModels()">Fetch Models</button>
-        <select id="pfModelPick" style="display:none;max-width:260px;" onchange="if(this.value) document.getElementById('pfModel').value=this.value;"></select>
-      </div>
-      <div class="row">
-        <select id="pfReason">
-          <option value="auto" selected>reasoning: auto (recommended)</option>
-          <option value="none">reasoning: none</option>
-          <option value="low">reasoning: low</option>
-          <option value="medium">reasoning: medium</option>
-          <option value="high">reasoning: high</option>
-        </select>
-        <input id="pfDesc" placeholder="Short description" style="flex:1;min-width:160px;">
-        <button class="btn primary" onclick="addProfile()">Save</button>
-      </div>
-    </div>
-    <div class="grid" id="profilesGrid"></div>
+    <div class="grid" id="activeModelsGrid"></div>
   </div>
 
   <div class="card">
@@ -417,6 +430,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <div class="card">
     <h2>Usage Breakdown</h2>
     <div id="usageBars" style="display:grid;gap:10px;font-size:12.5px;"></div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="margin:0;">Platform Integrations (1-Click Setup)</h2>
+      <span style="font-size:11.5px;color:var(--muted);">No CLI or JSON editing required</span>
+    </div>
+    <div id="integrationsGrid" class="grid"></div>
   </div>
 </div>
 
@@ -459,61 +480,72 @@ function render(s) {
   document.getElementById('sTokens').textContent = s.stats.total_tokens.toLocaleString('en-US');
   document.getElementById('sCost').textContent = '$' + Number(s.stats.total_cost).toFixed(4);
   document.getElementById('sFallback').textContent = (s.fallback_chain || []).join(' → ') || 'None';
+  renderReasoning(s.default_reasoning_effort || 'auto');
 
-  const pg = document.getElementById('profilesGrid');
-  pg.innerHTML = '';
-  const pfEntries = Object.entries(s.profiles || {});
-  if (!pfEntries.length) {
-    pg.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No profiles yet. Click "+ Add Profile" to create one.</div>`;
+  const amg = document.getElementById('activeModelsGrid');
+  amg.innerHTML = '';
+  const pvEntries = Object.entries(s.providers || {});
+  const activeProv = s.default_provider || (pvEntries[0] ? pvEntries[0][0] : '');
+  const activeHint = document.getElementById('activeModelHint');
+  if (activeHint && activeProv && s.providers[activeProv]) {
+    activeHint.textContent = `Active: ${activeProv} (${s.providers[activeProv].model})`;
   }
-  pfEntries.forEach(([name, p]) => {
+  if (!pvEntries.length) {
+    amg.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No models yet. Add a provider above to select it here.</div>`;
+  }
+  pvEntries.forEach(([name, p]) => {
+    const isAct = name === activeProv && !s.default_profile || (s.default_profile && s.profiles && s.profiles[s.default_profile] && s.profiles[s.default_profile].provider === name);
     const div = document.createElement('div');
-    div.className = 'profile-card' + (name === s.default_profile ? ' active' : '');
+    div.className = 'profile-card' + (isAct ? ' active' : '');
     div.onclick = async () => {
-      await api('/api/profile', { profile: name });
-      toast(`Active profile set to '${name}'`);
-      load();
+      const res = await api('/api/active', { provider: name });
+      if (res.ok) {
+        toast(`Active model set to '${name}' (${p.model})`);
+        load();
+      } else {
+        toast(res.error || 'Error');
+      }
     };
-    const delBtn = document.createElement('button');
-    delBtn.className = 'btn';
-    delBtn.style.cssText = 'padding:2px 6px;font-size:10px;';
-    delBtn.textContent = 'Remove';
-    delBtn.onclick = (e) => { e.stopPropagation(); deleteProfile(name); };
-    div.innerHTML = `<div class="name"><span>${esc(name)}</span><span class="pf-right" style="display:flex;gap:6px;align-items:center;"><span style="font-size:11px;color:var(--muted)">${esc(p.provider)}</span></span></div>` +
+    const keyLbl = p.key_set ? 'key OK' : (p.requires_key ? 'key missing' : 'local / optional');
+    div.innerHTML = `<div class="name"><span>${esc(name)}</span>${isAct ? '<span class="badge ok">ACTIVE</span>' : '<span style="font-size:11px;color:var(--muted)">click to use</span>'}</div>` +
       `<div class="model">${esc(p.model)}</div>` +
-      `<div class="desc">${esc(p.description || '')}</div>`;
-    div.querySelector('.pf-right').appendChild(delBtn);
-    pg.appendChild(div);
+      `<div class="desc">${Number(p.timeout || 180)}s timeout · ${keyLbl}</div>`;
+    amg.appendChild(div);
   });
 
   const pb = document.getElementById('providersBody');
   const sel = document.getElementById('searchProv');
-  const pfSel = document.getElementById('pfProv');
   const prevSel = sel.value || s.default_provider;
   pb.innerHTML = '';
   sel.innerHTML = '';
-  pfSel.innerHTML = '';
-  const pvEntries = Object.entries(s.providers || {});
   if (!pvEntries.length) {
-    pb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No providers yet. Click "+ Add Provider" to connect a local or cloud endpoint.</td></tr>`;
+    pb.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">No providers yet. Click "+ Add Provider" to connect a local or cloud endpoint.</td></tr>`;
   }
   pvEntries.forEach(([name, p]) => {
     const opt = document.createElement('option');
     opt.value = name; opt.textContent = name;
     if (name === prevSel) opt.selected = true;
     sel.appendChild(opt);
-    pfSel.appendChild(opt.cloneNode(true));
 
     const keyBadge = p.key_set
       ? `<span class="badge ok">SET</span>`
       : (p.requires_key ? `<span class="badge err">${esc(p.api_key_env)}</span>` : `<span class="badge opt">optional</span>`);
 
     const tr = document.createElement('tr');
+    const provTimeout = Number(p.timeout || 180);
     tr.innerHTML = `<td><strong>${esc(name)}</strong></td>` +
       `<td style="font-family:monospace;font-size:12px;">${esc(p.model)}</td>` +
       `<td>${keyBadge}</td>` +
+      `<td class="timeout-cell"></td>` +
       `<td class="ping-cell"><span style="color:var(--muted)">—</span></td>` +
       `<td class="act-cell" style="display:flex;gap:6px;"></td>`;
+    const timeoutCell = tr.querySelector('.timeout-cell');
+    const tInput = document.createElement('input');
+    tInput.type = 'number'; tInput.min = '10'; tInput.max = '900'; tInput.value = provTimeout;
+    tInput.style.cssText = 'width:68px;padding:3px 6px;font-size:11.5px;';
+    tInput.title = 'Timeout in seconds (for slow local LLM cold starts)';
+    tInput.onchange = () => updateProviderTimeout(name, tInput.value);
+    timeoutCell.appendChild(tInput);
     const pingCell = tr.querySelector('.ping-cell');
     const actCell = tr.querySelector('.act-cell');
     const bPing = document.createElement('button');
@@ -546,6 +578,60 @@ function render(s) {
 async function load() {
   const s = await api('/api/status');
   render(s);
+  loadIntegrations();
+}
+
+async function loadIntegrations() {
+  const grid = document.getElementById('integrationsGrid');
+  if (!grid) return;
+  try {
+    const res = await api('/api/integrations');
+    const items = res.integrations || [];
+    grid.innerHTML = '';
+    items.forEach(it => {
+      const card = document.createElement('div');
+      card.className = 'profile-card' + (it.connected ? ' active' : '');
+      card.style.cursor = 'default';
+      const badge = it.connected
+        ? `<span class="badge ok">Connected</span>`
+        : `<span class="badge opt">${it.detected ? 'Detected' : 'Not connected'}</span>`;
+      const btn = document.createElement('button');
+      btn.className = it.connected ? 'btn' : 'btn primary';
+      btn.textContent = it.connected ? 'Disconnect' : 'Connect';
+      btn.onclick = () => toggleIntegration(it.id, !it.connected);
+      const subBadges = [
+        `<span class="badge ${it.connected ? 'ok' : 'opt'}">MCP ${it.connected ? '✓' : '—'}</span>`,
+        `<span class="badge ${it.skill_installed ? 'ok' : 'opt'}">Skill ${it.skill_installed ? '✓' : '—'}</span>`,
+        `<span class="badge ${it.rules_installed ? 'ok' : 'opt'}">Rules ${it.rules_installed ? '✓' : '—'}</span>`,
+      ].join(' ');
+      card.innerHTML =
+        `<div class="name"><span>${esc(it.name)}</span>${badge}</div>` +
+        `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">${subBadges}</div>` +
+        `<div class="model" style="word-break:break-all;">${esc(it.config_path)}</div>` +
+        `<div class="desc" style="margin-bottom:10px;">${esc(it.note)}</div>` +
+        `<div class="int-actions" style="display:flex;gap:6px;flex-wrap:wrap;"></div>`;
+      const actBox = card.querySelector('.int-actions');
+      if (it.connected) {
+        const syncBtn = document.createElement('button');
+        syncBtn.className = 'btn primary';
+        syncBtn.textContent = 'Sync';
+        syncBtn.title = 'Refresh MCP config, Skill, and delegation rules';
+        syncBtn.onclick = () => toggleIntegration(it.id, true);
+        actBox.appendChild(syncBtn);
+      }
+      actBox.appendChild(btn);
+      grid.appendChild(card);
+    });
+  } catch (e) {
+    grid.innerHTML = `<div style="color:var(--muted);font-size:12px;">Could not load integrations status.</div>`;
+  }
+}
+
+async function toggleIntegration(target, install) {
+  const path = install ? '/api/integrations/install' : '/api/integrations/remove';
+  const res = await api(path, { target });
+  toast(res.ok ? (res.message || 'Updated!') : (res.error || 'Failed'));
+  loadIntegrations();
 }
 
 document.getElementById('enableSwitch').onclick = async () => {
@@ -622,27 +708,56 @@ function applyProviderPreset() {
   document.getElementById('pvReq').checked = p.req;
   document.getElementById('pvModelPick').style.display = 'none';
   document.getElementById('pvPreviewMsg').textContent = p.req && p.env
-    ? `Environment variable: ${p.env} (click "Fetch Models" to load live list)`
-    : 'Local / keyless mode. Start your server and click "Fetch Models".';
+    ? `Enter env var (${p.env}) or paste your API key, then click "Fetch Models".`
+    : 'Local / custom mode. Paste an API key if required, then click "Fetch Models".';
 }
 
-async function fetchPreviewModels() {
+let _autoFetchTimer = null;
+let _lastPreviewKey = '';
+
+function scheduleAutoFetchModels(immediate) {
+  if (_autoFetchTimer) clearTimeout(_autoFetchTimer);
+  const run = () => {
+    const base_url = document.getElementById('pvUrl').value.trim();
+    const api_key_env = document.getElementById('pvEnv').value.trim();
+    if (!/^https?:\/\/\S+/i.test(base_url)) return;
+    const key = base_url + '|' + api_key_env;
+    if (key === _lastPreviewKey) return;
+    fetchPreviewModels(true);
+  };
+  if (immediate) run();
+  else _autoFetchTimer = setTimeout(run, 650);
+}
+
+async function fetchPreviewModels(auto) {
   const base_url = document.getElementById('pvUrl').value.trim();
   const api_key_env = document.getElementById('pvEnv').value.trim();
   const msg = document.getElementById('pvPreviewMsg');
   const sel = document.getElementById('pvModelPick');
-  if (!base_url) { msg.textContent = 'Select a preset or enter Base URL first.'; return; }
+  if (!base_url) { if (!auto) msg.textContent = 'Select a preset or enter Base URL first.'; return; }
+  _lastPreviewKey = base_url + '|' + api_key_env;
   msg.textContent = 'Fetching models...';
   const res = await api('/api/models/preview', { base_url, api_key_env });
   if (!res.ok) {
     sel.style.display = 'none';
-    msg.textContent = 'Connection failed: ' + (res.error || 'unknown error');
+    if (auto) {
+      msg.textContent = 'Could not auto-load models yet (add API key if required, or click Fetch Models).';
+    } else {
+      msg.textContent = 'Connection failed: ' + (res.error || 'unknown error');
+    }
     return;
   }
-  sel.innerHTML = `<option value="">${res.models.length} models found — pick one...</option>` +
-    res.models.map(m => `<option value="${esc(m[0])}">${esc(m[0])}</option>`).join('');
-  sel.style.display = 'inline-block';
-  msg.textContent = `Loaded ${res.models.length} live models.`;
+  const models = res.models || [];
+  sel.innerHTML = `<option value="">${models.length} models found — pick one...</option>` +
+    models.map(m => `<option value="${esc(m[0])}">${esc(m[0])}</option>`).join('');
+  sel.style.display = models.length ? 'inline-block' : 'none';
+  if (models.length === 1) {
+    document.getElementById('pvModel').value = models[0][0];
+    sel.value = models[0][0];
+    msg.textContent = `Auto-selected model: ${models[0][0]}`;
+  } else {
+    msg.textContent = `Loaded ${models.length} live models — pick one from the dropdown.`;
+  }
 }
 
 async function fetchProfileModels() {
@@ -660,9 +775,56 @@ async function fetchProfileModels() {
     res.models.map(m => `<option value="${esc(m[0])}">${esc(m[0])}</option>`).join('');
 }
 
+function renderReasoning(active) {
+  const levels = [
+    ['auto', 'Auto'],
+    ['none', 'Off'],
+    ['low', 'Low'],
+    ['medium', 'Medium'],
+    ['high', 'High'],
+    ['max', 'Max']
+  ];
+  const hints = {
+    auto: 'Auto: lead agent / worker selects thinking level by task difficulty.',
+    none: 'Off: disables thinking for fastest responses (overrides agent).',
+    low: 'Low: light reasoning for quick tasks (overrides agent).',
+    medium: 'Medium: balanced reasoning (overrides agent).',
+    high: 'High: deep reasoning for hard tasks (overrides agent).',
+    max: 'Max: maximum reasoning effort (overrides agent).'
+  };
+  const wrap = document.getElementById('reasonBtns');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  levels.forEach(([val, lbl]) => {
+    const b = document.createElement('button');
+    b.className = 'btn' + (val === active ? ' primary' : '');
+    b.textContent = lbl;
+    b.onclick = () => setReasoning(val);
+    wrap.appendChild(b);
+  });
+  const hint = document.getElementById('reasonHint');
+  if (hint) hint.textContent = hints[active] || hints.auto;
+}
+
+async function setReasoning(level) {
+  const res = await api('/api/reasoning', { level });
+  if (res.ok) {
+    toast(`Reasoning effort set to '${level}'`);
+    renderReasoning(res.default_reasoning_effort);
+  } else {
+    toast(res.error || 'Error');
+  }
+}
+
 function toggleForm(id) {
   const el = document.getElementById(id);
   el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
+function togglePriceInputs() {
+  const isLocal = document.getElementById('pvLocal').checked;
+  document.getElementById('pvInPrice').style.display = isLocal ? 'none' : 'inline-block';
+  document.getElementById('pvOutPrice').style.display = isLocal ? 'none' : 'inline-block';
 }
 
 async function addProvider() {
@@ -671,13 +833,32 @@ async function addProvider() {
   const model = document.getElementById('pvModel').value.trim();
   const api_key_env = document.getElementById('pvEnv').value.trim();
   const requires_key = document.getElementById('pvReq').checked;
+  const timeoutVal = document.getElementById('pvTimeout').value.trim();
+  const timeout = timeoutVal ? Number(timeoutVal) : 180;
+  const is_local = document.getElementById('pvLocal').checked;
+  const inRaw = document.getElementById('pvInPrice').value.trim();
+  const outRaw = document.getElementById('pvOutPrice').value.trim();
+  const input_price_per_m = (!is_local && inRaw !== '') ? Number(inRaw) : null;
+  const output_price_per_m = (!is_local && outRaw !== '') ? Number(outRaw) : null;
   if (!name || !base_url || !model) { toast('Name, Base URL, and Model are required'); return; }
-  const res = await api('/api/provider/add', { name, base_url, model, api_key_env, requires_key });
+  const res = await api('/api/provider/add', { name, base_url, model, api_key_env, requires_key, timeout, is_local, input_price_per_m, output_price_per_m });
   if (res.ok) {
     toast(`Added '${name}'`);
     document.getElementById('addProvForm').style.display = 'none';
     load();
   } else toast(res.error || 'Error');
+}
+
+async function updateProviderTimeout(name, val) {
+  const timeout = Number(val);
+  if (!Number.isFinite(timeout) || timeout < 10 || timeout > 900) {
+    toast('Timeout must be between 10 and 900 seconds');
+    load();
+    return;
+  }
+  const res = await api('/api/provider/timeout', { name, timeout });
+  if (res.ok) toast(`Timeout for '${name}' set to ${res.timeout}s`);
+  else toast(res.error || 'Error');
 }
 
 async function deleteProvider(name) {
@@ -707,6 +888,41 @@ async function deleteProfile(name) {
   await api('/api/profile/delete', { name });
   toast(`Removed '${name}'`);
   load();
+}
+
+let _latestUpdate = null;
+async function checkUpdates() {
+  const btn = document.getElementById('updateBtn');
+  if (!btn) return;
+  if (_latestUpdate && _latestUpdate.update_available) {
+    if (!confirm(`Update to v${_latestUpdate.latest}?`)) return;
+    btn.textContent = 'Updating...';
+    const r = await api('/api/update/apply', { zipball_url: _latestUpdate.zipball_url || '' });
+    if (r.ok) {
+      toast(`Updated to v${r.version || _latestUpdate.latest} — restart dashboard to reload.`);
+      btn.textContent = 'Updated!';
+      _latestUpdate = null;
+    } else {
+      toast(r.error || 'Update failed');
+      btn.textContent = `↑ v${_latestUpdate.latest}`;
+    }
+    return;
+  }
+  btn.textContent = 'Checking...';
+  const info = await api('/api/update/check', {});
+  if (info && info.update_available) {
+    _latestUpdate = info;
+    btn.textContent = `↑ v${info.latest}`;
+    btn.classList.add('primary');
+    toast(`Update available: v${info.latest}`);
+  } else if (info && info.ok !== false) {
+    btn.textContent = 'Up to date';
+    toast(`You are on the latest version (v${info.current || ''})`);
+    setTimeout(() => { btn.textContent = '↑ Updates'; }, 2500);
+  } else {
+    btn.textContent = '↑ Updates';
+    toast((info && info.error) || 'Update check failed');
+  }
 }
 
 load();
@@ -745,7 +961,13 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/status":
-            self._send_json(build_status_payload())
+            provider = getattr(self.server, "active_tasks_provider", None)
+            active = provider() if callable(provider) else None
+            self._send_json(build_status_payload(active_tasks=active))
+            return
+
+        if parsed.path == "/api/integrations":
+            self._send_json({"ok": True, "integrations": integrations.get_integrations_status()})
             return
 
         if parsed.path == "/api/models":
@@ -765,6 +987,16 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, 502)
             return
 
+        if parsed.path == "/api/integrations/install":
+            res = integrations.install_integration(str(body.get("target", "")))
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
+        if parsed.path == "/api/integrations/remove":
+            res = integrations.remove_integration(str(body.get("target", "")))
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
         self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self) -> None:
@@ -772,10 +1004,32 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
         body = self._read_json()
         cfg, cfg_path = worker.load_config()
 
+        if parsed.path == "/api/reasoning":
+            level = str(body.get("level", "auto")).strip().lower()
+            allowed = ("auto", "none", "low", "medium", "high", "max")
+            if level not in allowed:
+                self._send_json({"ok": False, "error": f"Invalid level: {level}"}, 400)
+                return
+            cfg["default_reasoning_effort"] = level
+            worker.save_config(cfg, cfg_path)
+            self._send_json({"ok": True, "default_reasoning_effort": level})
+            return
+
         if parsed.path == "/api/toggle":
             cfg["enabled"] = bool(body.get("enabled", True))
             worker.save_config(cfg, cfg_path)
             self._send_json({"ok": True, "enabled": cfg["enabled"]})
+            return
+
+        if parsed.path == "/api/active":
+            prov = str(body.get("provider", "")).strip()
+            if prov not in (cfg.get("providers") or {}):
+                self._send_json({"ok": False, "error": f"Unknown provider: {prov}"}, 400)
+                return
+            cfg["default_provider"] = prov
+            cfg["default_profile"] = ""
+            worker.save_config(cfg, cfg_path)
+            self._send_json({"ok": True, "default_provider": prov})
             return
 
         if parsed.path == "/api/profile":
@@ -826,17 +1080,44 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
             name = str(body.get("name", "")).strip()
             base_url = str(body.get("base_url", "")).strip().rstrip("/")
             model = str(body.get("model", "")).strip()
-            api_key_env = str(body.get("api_key_env", "")).strip()
+            raw_key_or_env = str(body.get("api_key_env", "")).strip()
             requires_key = bool(body.get("requires_key", False))
             if not name or not base_url or not model:
                 self._send_json({"ok": False, "error": "name, base_url, and model are required"}, 400)
                 return
-            cfg.setdefault("providers", {})[name] = {
+            provider_entry: dict[str, Any] = {
                 "base_url": base_url,
                 "model": model,
-                "api_key_env": api_key_env,
+                "api_key_env": "",
                 "requires_key": requires_key,
             }
+            if raw_key_or_env:
+                if worker.is_env_var_name(raw_key_or_env):
+                    provider_entry["api_key_env"] = raw_key_or_env
+                else:
+                    provider_entry["api_key"] = worker.normalize_direct_key(raw_key_or_env)
+            try:
+                t_val = int(body.get("timeout") or 180)
+            except (TypeError, ValueError):
+                t_val = 180
+            if 10 <= t_val <= 900 and t_val != 180:
+                provider_entry["timeout"] = t_val
+            if bool(body.get("is_local", False)):
+                provider_entry["is_local"] = True
+            else:
+                in_p = body.get("input_price_per_m")
+                out_p = body.get("output_price_per_m")
+                if in_p is not None and str(in_p).strip() != "":
+                    try:
+                        provider_entry["input_price_per_m"] = float(in_p)
+                    except (TypeError, ValueError):
+                        pass
+                if out_p is not None and str(out_p).strip() != "":
+                    try:
+                        provider_entry["output_price_per_m"] = float(out_p)
+                    except (TypeError, ValueError):
+                        pass
+            cfg.setdefault("providers", {})[name] = provider_entry
             if not cfg.get("default_provider"):
                 cfg["default_provider"] = name
             fb = cfg.setdefault("fallback_chain", [])
@@ -844,6 +1125,36 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
                 fb.append(name)
             worker.save_config(cfg, cfg_path)
             self._send_json({"ok": True, "name": name})
+            return
+
+        if parsed.path == "/api/provider/timeout":
+            name = str(body.get("name", "")).strip()
+            if name not in (cfg.get("providers") or {}):
+                self._send_json({"ok": False, "error": f"Unknown provider: {name}"}, 404)
+                return
+            try:
+                t_val = int(body.get("timeout", 180))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "Invalid timeout value"}, 400)
+                return
+            if not (10 <= t_val <= 900):
+                self._send_json({"ok": False, "error": "Timeout must be between 10 and 900 seconds"}, 400)
+                return
+            cfg["providers"][name]["timeout"] = t_val
+            worker.save_config(cfg, cfg_path)
+            self._send_json({"ok": True, "name": name, "timeout": t_val})
+            return
+
+        if parsed.path == "/api/update/check":
+            import mcp_server  # lazy import to avoid circular dependency
+            res = mcp_server._check_github_update()
+            self._send_json(res, 200 if res.get("ok", True) else 502)
+            return
+
+        if parsed.path == "/api/update/apply":
+            import mcp_server  # lazy import to avoid circular dependency
+            res = mcp_server._apply_github_update(str(body.get("zipball_url", "")).strip() or None)
+            self._send_json(res, 200 if res.get("ok") else 500)
             return
 
         if parsed.path == "/api/provider/delete":
@@ -896,6 +1207,16 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/integrations/install":
+            res = integrations.install_integration(str(body.get("target", "")))
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
+        if parsed.path == "/api/integrations/remove":
+            res = integrations.remove_integration(str(body.get("target", "")))
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
         self._send_json({"error": "Not found"}, 404)
 
 
@@ -905,6 +1226,45 @@ def find_free_port(preferred: int = 8787) -> int:
             if s.connect_ex(("127.0.0.1", port)) != 0:
                 return port
     return 0
+
+
+_BG_SERVER_LOCK = threading.Lock()
+_BG_SERVER: http.server.ThreadingHTTPServer | None = None
+_BG_SERVER_URL: str | None = None
+
+
+def ensure_background_server(
+    preferred_port: int = 8787,
+    active_tasks_provider: Any = None,
+) -> str:
+    """Start the local web dashboard on a daemon thread (or reuse if already running)."""
+    global _BG_SERVER, _BG_SERVER_URL
+    with _BG_SERVER_LOCK:
+        if _BG_SERVER is not None and _BG_SERVER_URL:
+            if active_tasks_provider is not None:
+                setattr(_BG_SERVER, "active_tasks_provider", active_tasks_provider)
+            return _BG_SERVER_URL
+        port = find_free_port(preferred_port)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
+        if active_tasks_provider is not None:
+            setattr(server, "active_tasks_provider", active_tasks_provider)
+        url = f"http://127.0.0.1:{server.server_port}"
+        t = threading.Thread(target=server.serve_forever, name="llm-worker-dashboard", daemon=True)
+        t.start()
+        _BG_SERVER = server
+        _BG_SERVER_URL = url
+        return url
+
+
+def stop_background_server() -> None:
+    """Stop the background dashboard server if running (useful in tests)."""
+    global _BG_SERVER, _BG_SERVER_URL
+    with _BG_SERVER_LOCK:
+        if _BG_SERVER is not None:
+            _BG_SERVER.shutdown()
+            _BG_SERVER.server_close()
+            _BG_SERVER = None
+            _BG_SERVER_URL = None
 
 
 def open_app_window(url: str) -> None:
@@ -923,11 +1283,11 @@ def open_app_window(url: str) -> None:
     webbrowser.open(url)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Launch the local web control panel for antigravity-llm-worker.")
     parser.add_argument("--port", type=int, default=8787, help="Preferred localhost port (default: 8787)")
     parser.add_argument("--no-open", action="store_true", help="Do not open browser automatically")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     port = find_free_port(args.port)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)

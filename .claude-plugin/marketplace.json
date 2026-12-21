@@ -1,0 +1,14 @@
+{
+  "name": "llm-worker",
+  "owner": {
+    "name": "koinzade",
+    "url": "https://github.com/koinzade"
+  },
+  "plugins": [
+    {
+      "name": "llm-worker",
+      "source": "./",
+      "description": "Save quota by delegating routine coding, patching, summaries, and reviews to Local LLMs (Ollama, LM Studio) or any OpenAI-compatible API with a live control panel."
+    }
+  ]
+}

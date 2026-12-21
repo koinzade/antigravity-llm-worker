@@ -1,0 +1,14 @@
+# Add this block to ~/.codex/config.toml (or project-local .codex/config.toml)
+# Replace <INSTALL_DIR> with the path where llm-worker is installed,
+# e.g. C:/Users/you/.agents/skills/llm-worker or /home/you/.agents/skills/llm-worker
+
+[mcp_servers.llm-worker]
+command = "python"
+args = ["<INSTALL_DIR>/skills/llm-worker/mcp_server.py"]
+startup_timeout_sec = 15
+tool_timeout_sec = 180
+
+[mcp_servers.llm-worker.env]
+PYTHONUTF8 = "1"
+PYTHONIOENCODING = "utf-8"
+LLM_WORKER_HOST = "codex"

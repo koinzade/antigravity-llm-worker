@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 _LOG_LOCK = threading.Lock()
 _CONFIG_LOCK = threading.Lock()
 
@@ -251,7 +251,11 @@ def make_unified_diff(old_content: str, new_content: str, filename: str) -> str:
 # ---------------------------------------------------------------------------
 
 def build_headers(provider_cfg: dict[str, Any], api_key: str) -> dict[str, str]:
-    headers: dict[str, str] = {"Content-Type": "application/json"}
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": f"antigravity-llm-worker/{VERSION}",
+    }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     extra = provider_cfg.get("headers") or {}
@@ -261,17 +265,76 @@ def build_headers(provider_cfg: dict[str, Any], api_key: str) -> dict[str, str]:
     return headers
 
 
+_ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def is_env_var_name(value: str) -> bool:
+    return bool(_ENV_VAR_RE.match(value))
+
+
+def normalize_direct_key(value: str) -> str:
+    """Strip whitespace and an optional leading 'Bearer ' prefix."""
+    cleaned = value.strip()
+    if cleaned.lower().startswith("bearer "):
+        cleaned = cleaned[7:].strip()
+    return cleaned
+
+
 def get_api_key(provider_cfg: dict[str, Any]) -> tuple[str, str]:
-    env_name = str(provider_cfg.get("api_key_env", "")).strip()
-    value = os.environ.get(env_name, "").strip() if env_name else ""
-    return env_name, value
+    """Return (label_or_env_name, resolved_api_key).
+
+    Supports:
+    - direct ``api_key`` field in provider config
+    - environment variable name in ``api_key_env`` (e.g. ``OPENROUTER_API_KEY``)
+    - raw API key pasted into ``api_key_env`` (detected when it is not a valid env var name)
+    """
+    direct_key = normalize_direct_key(str(provider_cfg.get("api_key", "")))
+    if direct_key:
+        return "direct key", direct_key
+    raw_env = str(provider_cfg.get("api_key_env", "")).strip()
+    if not raw_env:
+        return "", ""
+    if is_env_var_name(raw_env):
+        return raw_env, os.environ.get(raw_env, "").strip()
+    return "direct key", normalize_direct_key(raw_env)
 
 
-def estimate_cost(provider: str, model: str, prompt_tokens: int, completion_tokens: int, reported_cost: Any) -> tuple[float, bool]:
-    """Return (cost_usd, is_estimated). Local providers default to 0.0; cloud providers fall back to ESTIMATES."""
+_CLOUD_PROVIDERS = ("openrouter", "openai", "deepseek", "groq", "together", "anthropic")
+
+
+def estimate_cost(
+    provider: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    reported_cost: Any,
+    provider_cfg: dict[str, Any] | None = None,
+) -> tuple[float, bool]:
+    """Return (cost_usd, is_estimated).
+
+    Priority:
+    1. Provider manual pricing (input_price_per_m / output_price_per_m) -> estimated
+    2. API-reported usage.cost (e.g. OpenRouter exact cost) -> exact
+    3. Local/custom providers (anything not in _CLOUD_PROVIDERS) -> 0.0
+    4. Known cloud providers fallback table -> estimated
+    """
+    if provider_cfg and provider_cfg.get("is_local") is True:
+        return 0.0, False
+    if provider_cfg:
+        in_p = provider_cfg.get("input_price_per_m")
+        out_p = provider_cfg.get("output_price_per_m")
+        if in_p is not None or out_p is not None:
+            try:
+                in_rate = float(in_p or 0.0)
+                out_rate = float(out_p or 0.0)
+                if in_rate > 0 or out_rate > 0:
+                    est = (prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0
+                    return round(est, 6), True
+            except (TypeError, ValueError):
+                pass
     if reported_cost is not None and float(reported_cost) > 0:
         return round(float(reported_cost), 6), False
-    if provider in ("ollama", "lmstudio", "local"):
+    if (provider or "").lower() not in _CLOUD_PROVIDERS:
         return 0.0, False
     m_low = (model or "").lower()
     for needle, in_per_m, out_per_m in ESTIMATED_PRICING:
@@ -422,6 +485,33 @@ def resolve_reasoning_effort(
     return "none"
 
 
+_REASONING_KEYS = ("reasoning_effort", "reasoning", "think")
+
+
+def apply_reasoning_param(
+    payload: dict[str, Any],
+    provider_name: str,
+    reasoning_effort: str | None,
+) -> None:
+    """Attach the provider-appropriate reasoning/thinking parameter."""
+    if not reasoning_effort or reasoning_effort == "auto":
+        return
+    p_low = (provider_name or "").lower()
+    if p_low == "openrouter":
+        if reasoning_effort == "none":
+            payload["reasoning"] = {"enabled": False}
+        else:
+            payload["reasoning"] = {"effort": reasoning_effort}
+    elif p_low == "ollama":
+        payload["think"] = reasoning_effort != "none"
+    elif p_low == "openai":
+        if reasoning_effort != "none":
+            payload["reasoning_effort"] = reasoning_effort
+    else:
+        # OpenAI-compatible local/custom servers (vLLM, Basalt, LM Studio, DeepSeek, Groq, etc.)
+        payload["reasoning_effort"] = reasoning_effort
+
+
 def build_payload(
     model: str,
     system_prompt: str,
@@ -443,14 +533,7 @@ def build_payload(
     }
     if stream:
         payload["stream"] = True
-    if reasoning_effort and reasoning_effort != "auto":
-        if provider_name == "openrouter":
-            if reasoning_effort == "none":
-                payload["reasoning"] = {"enabled": False}
-            else:
-                payload["reasoning"] = {"effort": reasoning_effort}
-        elif provider_name == "openai" and reasoning_effort != "none":
-            payload["reasoning_effort"] = reasoning_effort
+    apply_reasoning_param(payload, provider_name, reasoning_effort)
     return payload
 
 
@@ -521,6 +604,18 @@ def call_chat_completion(
                 body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         err_text = e.read().decode("utf-8", errors="replace")
+        has_reasoning = any(k in payload for k in _REASONING_KEYS)
+        if e.code == 400 and has_reasoning:
+            retry_payload = {k: v for k, v in payload.items() if k not in _REASONING_KEYS}
+            return call_chat_completion(
+                provider_name,
+                p_cfg,
+                base_url,
+                retry_payload,
+                timeout,
+                stream_to_stderr=stream_to_stderr,
+                stream_to_stdout=stream_to_stdout,
+            )
         raise RuntimeError(f"HTTP {e.code} from {provider_name} ({url}): {err_text[:400]}") from e
     except Exception as e:
         raise RuntimeError(f"request failed for {provider_name} ({url}): {e}") from e
@@ -635,7 +730,11 @@ def run_task(
     system_prompt = system_arg or default_system
     temperature = temperature_arg if temperature_arg is not None else float(active_profile.get("temperature", 0.2))
     max_tokens = max_tokens_arg if max_tokens_arg is not None else int(active_profile.get("max_tokens", 16000))
-    raw_reasoning = reasoning_effort_arg or active_profile.get("reasoning_effort") or "auto"
+    global_reasoning = str(cfg.get("default_reasoning_effort") or "auto").strip().lower()
+    if global_reasoning and global_reasoning != "auto":
+        raw_reasoning = global_reasoning
+    else:
+        raw_reasoning = reasoning_effort_arg or active_profile.get("reasoning_effort") or "auto"
     reasoning_effort = resolve_reasoning_effort(raw_reasoning, prompt, write_path, patch_mode)
 
     errors: list[str] = []
@@ -648,6 +747,8 @@ def run_task(
         p_cfg = providers[cand_name]
         base_url = (base_url_arg or p_cfg.get("base_url", "")).rstrip("/")
         model = model_arg or (active_profile.get("model") if cand_name == primary_name else None) or p_cfg.get("model", "")
+        prov_timeout = int(p_cfg.get("timeout") or 0)
+        eff_timeout = prov_timeout if (prov_timeout > 0 and timeout == 180) else timeout
         payload = build_payload(model, system_prompt, user_content, temperature, max_tokens, cand_name, reasoning_effort, stream=stream)
         try:
             body, elapsed = call_chat_completion(
@@ -655,7 +756,7 @@ def run_task(
                 p_cfg,
                 base_url,
                 payload,
-                timeout,
+                eff_timeout,
                 stream_to_stderr=stream and not stream_to_stdout,
                 stream_to_stdout=stream and stream_to_stdout,
             )
@@ -678,27 +779,50 @@ def run_task(
         return {"ok": False, "exit_code": 1, "error": f"Unexpected response structure:\n{json.dumps(body, indent=2)}"}
 
     usage = body.get("usage") or {}
+    timings = body.get("timings") or {}
     p_tok = int(usage.get("prompt_tokens") or 0)
     c_tok = int(usage.get("completion_tokens") or 0)
-    final_cost, cost_est = estimate_cost(chosen_provider, chosen_model, p_tok, c_tok, usage.get("cost"))
-    log_usage_entry(
-        enabled=bool(cfg.get("log_usage", True)) and not no_log,
-        entry={
-            "ts": datetime.now(timezone.utc).isoformat(),
-            "provider": chosen_provider,
-            "model": chosen_model,
-            "profile": profile_arg or cfg.get("default_profile"),
-            "prompt_tokens": p_tok,
-            "completion_tokens": c_tok,
-            "cost": final_cost,
-            "cost_estimated": cost_est,
-            "elapsed_s": round(elapsed, 2),
-            "finish_reason": finish_reason,
-            "patch_mode": patch_mode,
-            "wrote_file": bool(write_path and not dry_run),
-            "target": Path(write_path).name if write_path else "",
-        },
+    gen_tps = 0.0
+    if isinstance(timings, dict) and timings.get("predicted_per_second"):
+        try:
+            gen_tps = round(float(timings["predicted_per_second"]), 1)
+        except (TypeError, ValueError):
+            gen_tps = 0.0
+    chosen_cfg = providers.get(chosen_provider) or {}
+    final_cost, cost_est = estimate_cost(
+        chosen_provider, chosen_model, p_tok, c_tok, usage.get("cost"), provider_cfg=chosen_cfg
     )
+    if chosen_cfg.get("is_local") is True:
+        cost_source = "local"
+    elif chosen_cfg.get("input_price_per_m") is not None or chosen_cfg.get("output_price_per_m") is not None:
+        cost_source = "manual"
+    elif usage.get("cost") is not None and float(usage.get("cost") or 0) > 0:
+        cost_source = "api"
+    elif (chosen_provider or "").lower() not in _CLOUD_PROVIDERS:
+        cost_source = "local"
+    elif cost_est:
+        cost_source = "est"
+    else:
+        cost_source = "none"
+    log_entry: dict[str, Any] = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "provider": chosen_provider,
+        "model": chosen_model,
+        "profile": profile_arg or cfg.get("default_profile"),
+        "prompt_tokens": p_tok,
+        "completion_tokens": c_tok,
+        "cost": final_cost,
+        "cost_estimated": cost_est,
+        "cost_source": cost_source,
+        "elapsed_s": round(elapsed, 2),
+        "finish_reason": finish_reason,
+        "patch_mode": patch_mode,
+        "wrote_file": bool(write_path and not dry_run),
+        "target": Path(write_path).name if write_path else "",
+    }
+    if gen_tps > 0:
+        log_entry["gen_tps"] = gen_tps
+    log_usage_entry(enabled=bool(cfg.get("log_usage", True)) and not no_log, entry=log_entry)
 
     if not output_text:
         return {
@@ -949,7 +1073,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--system", help="Custom system prompt")
     parser.add_argument("--temperature", type=float, help="Sampling temperature")
     parser.add_argument("--max-tokens", type=int, help="Maximum output tokens")
-    parser.add_argument("--reasoning-effort", choices=["auto", "none", "low", "medium", "high"], help="Reasoning effort hint (default: auto)")
+    parser.add_argument("--reasoning-effort", choices=["auto", "none", "low", "medium", "high", "max"], help="Reasoning effort hint (default: auto)")
     parser.add_argument("--timeout", type=int, default=180, help="HTTP timeout in seconds (default: 180)")
     parser.add_argument("--fallback", action="store_true", help="Enable automatic fallback chain from config")
     parser.add_argument("--no-log", action="store_true", help="Disable usage logging for this call")
@@ -1009,7 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.ui:
         import dashboard
-        return dashboard.main()
+        return dashboard.main([])
     if args.menu:
         return run_menu(cfg, cfg_path, args.config)
     if args.status:

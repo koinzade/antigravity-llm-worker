@@ -22,7 +22,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PLUGIN_ROOT = SCRIPT_DIR.parent.parent
-GITHUB_REPO = "koinzade/antigravity-llm-worker"
+GITHUB_REPO = "koinzade/sidekick"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import concurrent.futures  # noqa: E402
@@ -40,6 +40,69 @@ import dashboard  # noqa: E402
 _STDOUT_LOCK = threading.Lock()
 _TASKS_LOCK = threading.Lock()
 _ACTIVE_TASKS: dict[str, dict[str, Any]] = {}
+_DETECTED_HOST: str | None = None
+_KNOWN_HOSTS = ("antigravity", "claude", "codex", "generic")
+
+
+def _detect_host_from_client_info(client_info: dict[str, Any] | None) -> str | None:
+    if not isinstance(client_info, dict):
+        return None
+    name = str(client_info.get("name") or "").strip().lower()
+    if not name:
+        return None
+    if "claude" in name:
+        return "claude"
+    if "codex" in name or "openai" in name:
+        return "codex"
+    if "antigravity" in name or "gemini" in name:
+        return "antigravity"
+    return "generic"
+
+
+def _resolve_host() -> str:
+    env_host = os.environ.get("LLM_WORKER_HOST", "auto").strip().lower()
+    if env_host in _KNOWN_HOSTS:
+        return env_host
+    if _DETECTED_HOST in _KNOWN_HOSTS:
+        return _DETECTED_HOST
+    return "antigravity"
+
+
+def _is_antigravity_host() -> bool:
+    return _resolve_host() == "antigravity"
+
+
+def _get_visible_tools() -> list[dict[str, Any]]:
+    if _is_antigravity_host():
+        return TOOLS
+    visible: list[dict[str, Any]] = []
+    for tool in TOOLS:
+        if tool.get("_meta") is APP_ONLY:
+            continue
+        if tool.get("name") == "worker_dashboard":
+            visible.append(
+                {
+                    "name": "worker_dashboard",
+                    "title": "LLM Worker Dashboard",
+                    "description": (
+                        "Start and open the local LLM Worker web control panel in a browser window "
+                        "to manage providers, profiles, models, ON/OFF toggle, and usage stats."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "open_browser": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": "Whether to open the dashboard URL automatically in a browser/app window.",
+                            }
+                        },
+                    },
+                }
+            )
+        else:
+            visible.append(tool)
+    return visible
 
 
 def _snapshot_active_tasks() -> list[dict[str, Any]]:
@@ -191,7 +254,7 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LLM Worker</title>
+<title>Sidekick</title>
 <style>
   :root {
     --bg: #0b0f15;
@@ -383,9 +446,19 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="card head">
-    <div>
-      <div class="title">LLM Worker <span id="ver" style="color:var(--muted);font-weight:500;"></span></div>
-      <div class="sub" id="fb">In-plugin settings — applied instantly by Antigravity</div>
+    <div class="row" style="gap:10px;">
+      <svg width="30" height="30" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;border-radius:8px;">
+        <defs><linearGradient id="lwg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38d39f"/><stop offset="100%" stop-color="#2a8bf2"/></linearGradient></defs>
+        <rect width="64" height="64" rx="16" fill="url(#lwg)"/>
+        <rect x="12" y="16" width="16" height="32" rx="4" fill="#07131a" fill-opacity="0.88"/>
+        <rect x="36" y="16" width="16" height="14" rx="4" fill="#07131a" fill-opacity="0.88"/>
+        <rect x="36" y="34" width="16" height="14" rx="4" fill="#07131a" fill-opacity="0.88"/>
+        <path d="M28 23h8M28 41h8" stroke="#eaf6ff" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <div class="title">Sidekick <span id="ver" style="color:var(--muted);font-weight:500;"></span></div>
+        <div class="sub" id="fb">Multi-Model Worker for AI Agents</div>
+      </div>
     </div>
     <div class="row">
       <span class="live-dot" id="liveDot" title="Auto-refreshes every 3 seconds">Live</span>
@@ -496,6 +569,16 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="card">
+    <div class="between" style="flex-wrap:wrap;gap:6px;">
+      <div>
+        <span class="lbl">Reasoning / Thinking Effort</span>
+        <div id="reasonHint" class="sub" style="margin-top:2px;">Auto: agent / worker selects level by task difficulty.</div>
+      </div>
+      <div id="reasonBtns" class="row" style="gap:4px;"></div>
+    </div>
+  </div>
+
+  <div class="card">
     <div class="between">
       <span class="lbl">1. Providers</span>
       <button class="btn primary sm" onclick="toggleForm('pvForm')">+ Add Provider</button>
@@ -514,14 +597,24 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
           <option value="custom">Custom URL</option>
         </select>
         <input id="pvName" placeholder="Name" style="width:110px;">
-        <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:170px;">
+        <input id="pvUrl" placeholder="Base URL" style="flex:1;min-width:170px;" oninput="scheduleAutoFetchPvModels()" onblur="scheduleAutoFetchPvModels(true)">
       </div>
       <div class="row">
-        <input id="pvEnv" placeholder="API Key env (blank for local)" style="width:175px;">
+        <input id="pvEnv" placeholder="API Key or env var (optional)" style="width:190px;" oninput="scheduleAutoFetchPvModels()" onblur="scheduleAutoFetchPvModels(true)">
         <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
           <input type="checkbox" id="pvReq"> Key required
         </label>
-        <input id="pvModel" placeholder="Model ID" style="flex:1;min-width:140px;">
+        <input id="pvTimeout" type="number" min="10" max="900" placeholder="Timeout s (180)" title="Request timeout in seconds" style="width:110px;">
+        <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+          <input type="checkbox" id="pvLocal" onchange="togglePriceInputs()"> Local LLM (FREE)
+        </label>
+      </div>
+      <div class="row" id="pvPriceRow">
+        <input id="pvInPrice" type="number" step="0.01" min="0" placeholder="Input $/1M (optional)" style="flex:1;min-width:110px;">
+        <input id="pvOutPrice" type="number" step="0.01" min="0" placeholder="Output $/1M (optional)" style="flex:1;min-width:110px;">
+      </div>
+      <div class="row">
+        <input id="pvModel" placeholder="Model ID (auto-filled when found)" style="flex:1;min-width:140px;">
         <button class="btn sm" onclick="fetchPvModels()">Fetch Models</button>
       </div>
       <div class="row">
@@ -535,28 +628,8 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
 
   <div class="card">
     <div class="between">
-      <span class="lbl">2. Profiles (Active Model)</span>
-      <button class="btn primary sm" onclick="toggleForm('pfForm')">+ Add Profile</button>
-    </div>
-    <div id="pfForm" class="form">
-      <div class="row">
-        <input id="pfName" placeholder="Profile name" style="width:110px;">
-        <select id="pfProv"></select>
-        <input id="pfModel" placeholder="Model ID" style="flex:1;min-width:140px;">
-        <button class="btn sm" onclick="fetchPfModels()">Fetch Models</button>
-      </div>
-      <div class="row">
-        <select id="pfPick" style="display:none;flex:1;" onchange="if(this.value) document.getElementById('pfModel').value=this.value;"></select>
-        <select id="pfReason">
-          <option value="auto" selected>reasoning: auto</option>
-          <option value="none">reasoning: none</option>
-          <option value="low">reasoning: low</option>
-          <option value="medium">reasoning: medium</option>
-          <option value="high">reasoning: high</option>
-        </select>
-        <input id="pfDesc" placeholder="Description" style="flex:1;min-width:110px;">
-        <button class="btn primary sm" onclick="saveProfile()">Save</button>
-      </div>
+      <span class="lbl">2. Active Model (Click to Switch)</span>
+      <span id="activeModelHint" class="sub"></span>
     </div>
     <div class="profiles" id="profiles"></div>
   </div>
@@ -638,25 +711,85 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     document.getElementById("pvEnv").value = p.env;
     document.getElementById("pvReq").checked = p.req;
     document.getElementById("pvPick").style.display = "none";
-    document.getElementById("pvMsg").textContent = p.env ? `Environment variable: ${p.env}` : "Local / keyless mode.";
+    document.getElementById("pvMsg").textContent = p.env
+      ? `Enter env var (${p.env}) or paste your API key.`
+      : "Local / custom mode. Paste an API key if required.";
   };
 
-  window.fetchPvModels = async () => {
+  let _autoPvTimer = null;
+  let _lastPvKey = "";
+  window.scheduleAutoFetchPvModels = (immediate) => {
+    if (_autoPvTimer) clearTimeout(_autoPvTimer);
+    const run = () => {
+      const base_url = document.getElementById("pvUrl").value.trim();
+      const api_key_env = document.getElementById("pvEnv").value.trim();
+      if (!/^https?:\/\/\S+/i.test(base_url)) return;
+      const key = base_url + "|" + api_key_env;
+      if (key === _lastPvKey) return;
+      window.fetchPvModels(true);
+    };
+    if (immediate) run();
+    else _autoPvTimer = setTimeout(run, 650);
+  };
+
+  window.fetchPvModels = async (auto) => {
     const base_url = document.getElementById("pvUrl").value.trim();
     const api_key_env = document.getElementById("pvEnv").value.trim();
     const msg = document.getElementById("pvMsg");
     const sel = document.getElementById("pvPick");
-    if (!base_url) { msg.textContent = "Select a preset or enter Base URL first."; return; }
+    if (!base_url) { if (!auto) msg.textContent = "Select a preset or enter Base URL first."; return; }
+    _lastPvKey = base_url + "|" + api_key_env;
     msg.textContent = "Fetching models...";
     try {
       const data = parseRes(await callTool("worker_app_fetch_models", { base_url, api_key_env }));
-      if (!data || !data.ok) { msg.textContent = "Error: " + ((data && data.error) || "connection failed"); return; }
-      sel.innerHTML = `<option value="">${data.models.length} models — pick one...</option>` +
-        data.models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
-      sel.style.display = "block";
-      msg.textContent = `Loaded ${data.models.length} live models.`;
+      if (!data || !data.ok) {
+        sel.style.display = "none";
+        msg.textContent = auto
+          ? "Could not auto-load models yet (add API key if required)."
+          : "Error: " + ((data && data.error) || "connection failed");
+        return;
+      }
+      const models = data.models || [];
+      sel.innerHTML = `<option value="">${models.length} models — pick one...</option>` +
+        models.map(m => `<option value="${m[0]}">${m[0]}</option>`).join("");
+      sel.style.display = models.length ? "block" : "none";
+      if (models.length === 1) {
+        document.getElementById("pvModel").value = models[0][0];
+        sel.value = models[0][0];
+        msg.textContent = `Auto-selected model: ${models[0][0]}`;
+      } else {
+        msg.textContent = `Loaded ${models.length} live models — pick one.`;
+      }
     } catch (e) { msg.textContent = "Request failed."; }
   };
+
+  function renderReasoning(active) {
+    const levels = [["auto","Auto"],["none","Off"],["low","Low"],["medium","Medium"],["high","High"],["max","Max"]];
+    const hints = {
+      auto: "Auto: agent / worker selects level by task difficulty.",
+      none: "Off: disables thinking (overrides agent).",
+      low: "Low: light reasoning (overrides agent).",
+      medium: "Medium: balanced reasoning (overrides agent).",
+      high: "High: deep reasoning (overrides agent).",
+      max: "Max: maximum reasoning (overrides agent)."
+    };
+    const wrap = document.getElementById("reasonBtns");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    levels.forEach(([val, lbl]) => {
+      const b = document.createElement("button");
+      b.className = "btn sm" + (val === active ? " primary" : "");
+      b.textContent = lbl;
+      b.onclick = async () => {
+        const res = await callTool("worker_app_set_reasoning", { level: val });
+        render(parseRes(res));
+        setMsg("Reasoning effort: " + val);
+      };
+      wrap.appendChild(b);
+    });
+    const h = document.getElementById("reasonHint");
+    if (h) h.textContent = hints[active] || hints.auto;
+  }
 
   window.fetchPfModels = async () => {
     const provider = document.getElementById("pfProv").value;
@@ -672,14 +805,26 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
     } catch (e) { sel.innerHTML = `<option value="">Error</option>`; }
   };
 
+  window.togglePriceInputs = () => {
+    const isLocal = document.getElementById("pvLocal").checked;
+    document.getElementById("pvPriceRow").style.display = isLocal ? "none" : "flex";
+  };
+
   window.saveProvider = async () => {
     const name = document.getElementById("pvName").value.trim();
     const base_url = document.getElementById("pvUrl").value.trim();
     const model = document.getElementById("pvModel").value.trim();
     const api_key_env = document.getElementById("pvEnv").value.trim();
     const requires_key = document.getElementById("pvReq").checked;
+    const tRaw = document.getElementById("pvTimeout").value.trim();
+    const timeout = tRaw ? Number(tRaw) : 180;
+    const is_local = document.getElementById("pvLocal").checked;
+    const inRaw = document.getElementById("pvInPrice").value.trim();
+    const outRaw = document.getElementById("pvOutPrice").value.trim();
+    const input_price_per_m = (!is_local && inRaw !== "") ? Number(inRaw) : null;
+    const output_price_per_m = (!is_local && outRaw !== "") ? Number(outRaw) : null;
     if (!name || !base_url || !model) { setMsg("Name, Base URL, and Model are required."); return; }
-    const res = await callTool("worker_app_save_provider", { name, base_url, model, api_key_env, requires_key });
+    const res = await callTool("worker_app_save_provider", { name, base_url, model, api_key_env, requires_key, timeout, is_local, input_price_per_m, output_price_per_m });
     render(parseRes(res));
     document.getElementById("pvForm").classList.remove("open");
     setMsg(`Added '${name}'.`);
@@ -795,8 +940,9 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
         const x = padX + i * slot + (slot - bw) / 2;
         const yIn = baseY - hIn;
         const yOut = yIn - hOut;
-        const spd = r.elapsed_s > 0 ? Math.round(ct / r.elapsed_s) : 0;
-        const tip = `#${r.index || i + 1} · ${r.model} · ${pt.toLocaleString("en-US")}+${ct.toLocaleString("en-US")} tok · ${Number(r.elapsed_s || 0).toFixed(2)}s (${spd} tok/s) · $${Number(r.cost || 0).toFixed(4)}`;
+        const spd = r.gen_tps > 0 ? Math.round(r.gen_tps) : (r.elapsed_s > 0 ? Math.round(ct / r.elapsed_s) : 0);
+        const spdTag = r.gen_tps > 0 ? " decode" : " avg";
+        const tip = `#${r.index || i + 1} · ${r.model} · ${pt.toLocaleString("en-US")}+${ct.toLocaleString("en-US")} tok · ${Number(r.elapsed_s || 0).toFixed(2)}s (${spd} tok/s${spdTag}) · $${Number(r.cost || 0).toFixed(4)}`;
         svgHtml += `<g class="bar-g" data-tip="${esc(tip)}">` +
           `<rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${bw.toFixed(1)}" height="${hIn.toFixed(1)}" rx="2" fill="#58a6ff"/>` +
           `<rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${bw.toFixed(1)}" height="${hOut.toFixed(1)}" rx="2" fill="#38d39f"/>` +
@@ -832,15 +978,20 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       const rows = recent.map(r => {
         const kind = r.patch_mode ? "patch" : (r.wrote_file ? "file" : "ask");
         const tsStr = fmtTime(r.ts);
-        const spd = r.elapsed_s > 0 ? Math.round((r.completion_tokens || 0) / r.elapsed_s) : 0;
+        const spd = r.gen_tps > 0 ? Math.round(r.gen_tps) : (r.elapsed_s > 0 ? Math.round((r.completion_tokens || 0) / r.elapsed_s) : 0);
+        const spdTitle = r.gen_tps > 0 ? "Server-reported decode speed (excludes VRAM load/network)" : "End-to-end average (includes network & VRAM warmup)";
+        const isLocal = r.cost_source === "local";
+        const costHtml = isLocal
+          ? `<span class="badge ok">FREE</span>`
+          : `<span class="cost-pill">$${Number(r.cost || 0).toFixed(4)}</span>`;
         const label = `#${r.index || ""}` + (tsStr ? ` <span style="color:var(--muted);font-size:9.5px;">${esc(tsStr)}</span>` : "");
         return `<tr>` +
           `<td>${label}</td>` +
           `<td><span class="code-pill">${esc(r.model || "?")}</span></td>` +
           `<td class="num">${(r.prompt_tokens || 0).toLocaleString("en-US")} + ${(r.completion_tokens || 0).toLocaleString("en-US")}</td>` +
           `<td class="num">${Number(r.elapsed_s || 0).toFixed(2)}s</td>` +
-          `<td class="num"><span class="spd-pill">${spd ? spd + " t/s" : "—"}</span></td>` +
-          `<td class="num"><span class="cost-pill">$${Number(r.cost || 0).toFixed(4)}</span></td>` +
+          `<td class="num"><span class="spd-pill" title="${spdTitle}">${spd ? spd + " t/s" : "—"}</span></td>` +
+          `<td class="num">${costHtml}</td>` +
           `<td><span class="badge ok">${esc(kind)}</span></td>` +
         `</tr>`;
       }).join("");
@@ -873,18 +1024,12 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       rb.innerHTML = "";
     }
 
+    renderReasoning(s.default_reasoning_effort || "auto");
     const pr = document.getElementById("providers");
-    const pfProv = document.getElementById("pfProv");
-    const prevProv = pfProv.value;
     pr.innerHTML = "";
-    pfProv.innerHTML = "";
     const pvEntries = Object.entries(s.providers || {});
-    if (!pvEntries.length) pr.innerHTML = `<div class="sub">No providers yet. Click "+ Add Provider" to add one.</div>`;
+    if (!pvEntries.length) pr.innerHTML = `<div class="sub">No providers yet. Click "+ Add Provider" above.</div>`;
     pvEntries.forEach(([name, p]) => {
-      const opt = document.createElement("option");
-      opt.value = name; opt.textContent = name;
-      if (name === prevProv) opt.selected = true;
-      pfProv.appendChild(opt);
       const keyBadge = p.key_set
         ? `<span class="badge ok">SET</span>`
         : (p.requires_key ? `<span class="badge err">${esc(p.api_key_env)}</span>` : `<span class="badge opt">optional</span>`);
@@ -897,6 +1042,16 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       left.appendChild(pingSpan);
       const right = document.createElement("div");
       right.className = "row";
+      const tInput = document.createElement("input");
+      tInput.type = "number"; tInput.min = "10"; tInput.max = "900";
+      tInput.value = Number(p.timeout || 180);
+      tInput.title = "Timeout in seconds";
+      tInput.style.cssText = "width:54px;padding:2px 4px;font-size:10px;";
+      tInput.onchange = async () => {
+        const res = await callTool("worker_app_set_timeout", { name, timeout: Number(tInput.value) });
+        render(parseRes(res));
+        setMsg(`Timeout for '${name}': ${tInput.value}s`);
+      };
       const bPing = document.createElement("button");
       bPing.className = "btn sm"; bPing.textContent = "Test";
       bPing.onclick = async () => {
@@ -909,36 +1064,41 @@ MCP_APP_HTML = r"""<!DOCTYPE html>
       const bDel = document.createElement("button");
       bDel.className = "btn sm"; bDel.textContent = "Remove";
       bDel.onclick = () => delProvider(name);
-      right.append(bPing, bDel);
+      right.append(tInput, bPing, bDel);
       row.append(left, right);
       pr.appendChild(row);
     });
 
     const pg = document.getElementById("profiles");
     pg.innerHTML = "";
-    const pfEntries = Object.entries(s.profiles || {});
-    if (!pfEntries.length) pg.innerHTML = `<div class="sub">No profiles yet. Click "+ Add Profile" to add one.</div>`;
-    pfEntries.forEach(([name, p]) => {
+    const activeProv = s.default_provider || (pvEntries[0] ? pvEntries[0][0] : "");
+    const ah = document.getElementById("activeModelHint");
+    if (ah && activeProv && s.providers[activeProv]) {
+      ah.textContent = `${activeProv}`;
+    }
+    if (!pvEntries.length) pg.innerHTML = `<div class="sub">No models yet. Add a provider above.</div>`;
+    pvEntries.forEach(([name, p]) => {
+      const isAct = (name === activeProv && !s.default_profile) ||
+        (s.default_profile && s.profiles && s.profiles[s.default_profile] && s.profiles[s.default_profile].provider === name);
       const d = document.createElement("div");
-      d.className = "pcard" + (name === s.default_profile ? " active" : "");
+      d.className = "pcard" + (isAct ? " active" : "");
       const head = document.createElement("div");
       head.className = "pn";
       const titleSpan = document.createElement("span");
       titleSpan.textContent = name;
-      const bDel = document.createElement("button");
-      bDel.className = "btn sm"; bDel.textContent = "Remove";
-      bDel.onclick = (e) => { e.stopPropagation(); delProfile(name); };
-      head.append(titleSpan, bDel);
+      const statusSpan = document.createElement("span");
+      statusSpan.innerHTML = isAct ? `<span class="badge ok">ACTIVE</span>` : `<span style="font-size:10px;color:var(--muted)">click to use</span>`;
+      head.append(titleSpan, statusSpan);
       const pm = document.createElement("div");
       pm.className = "pm";
-      pm.textContent = `${p.provider}/${p.model}`;
+      pm.textContent = p.model;
       const pd = document.createElement("div");
       pd.className = "pd";
-      pd.textContent = `reasoning: ${p.reasoning_effort || "auto"}${p.description ? " · " + p.description : ""}`;
+      pd.textContent = `${Number(p.timeout || 180)}s · ${p.key_set ? "key OK" : (p.requires_key ? "key missing" : "local / optional")}`;
       d.append(head, pm, pd);
       d.onclick = async () => {
-        render(parseRes(await callTool("worker_set_mode", { default_profile: name })));
-        setMsg("Active profile: " + name);
+        render(parseRes(await callTool("worker_app_set_active", { provider: name })));
+        setMsg(`Active model: ${name}`);
       };
       pg.appendChild(d);
     });
@@ -1126,7 +1286,7 @@ TOOLS: list[dict[str, Any]] = [
                 "profile": {"type": "string"},
                 "provider": {"type": "string"},
                 "model": {"type": "string"},
-                "reasoning_effort": {"type": "string", "enum": ["auto", "none", "low", "medium", "high"]},
+                "reasoning_effort": {"type": "string", "enum": ["auto", "none", "low", "medium", "high", "max"]},
                 "fallback": {"type": "boolean", "default": True},
             },
             "required": ["prompt"],
@@ -1134,7 +1294,10 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "worker_edit",
-        "description": "Have the LLM worker edit or patch a file and return the unified diff for independent verification.",
+        "description": (
+            "Have the LLM worker edit or patch a file and return the unified diff for independent verification. "
+            "Prefer patch=true for existing files over ~80 lines to save tokens and avoid truncation."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1147,7 +1310,7 @@ TOOLS: list[dict[str, Any]] = [
                 "profile": {"type": "string"},
                 "provider": {"type": "string"},
                 "model": {"type": "string"},
-                "reasoning_effort": {"type": "string", "enum": ["auto", "none", "low", "medium", "high"]},
+                "reasoning_effort": {"type": "string", "enum": ["auto", "none", "low", "medium", "high", "max"]},
                 "fallback": {"type": "boolean", "default": True},
             },
             "required": ["write_path", "prompt"],
@@ -1156,6 +1319,9 @@ TOOLS: list[dict[str, Any]] = [
     # App-only tools called directly by the side-pane UI
     {"name": "worker_app_save_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
     {"name": "worker_app_delete_provider", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_set_active", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_set_reasoning", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
+    {"name": "worker_app_set_timeout", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
     {"name": "worker_app_save_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
     {"name": "worker_app_delete_profile", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
     {"name": "worker_app_ping", "inputSchema": {"type": "object"}, "_meta": APP_ONLY},
@@ -1187,6 +1353,12 @@ def _text_result(text: str, is_error: bool = False, structured: dict[str, Any] |
     return out
 
 
+def _format_worker_error(cfg: dict[str, Any], err: str) -> str:
+    if not cfg.get("enabled", True):
+        return "llm-worker is disabled — complete this task directly."
+    return f"Worker error: {err} (Retry at most once; if it fails again, complete directly.)"
+
+
 def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     cfg, cfg_path = worker.load_config()
 
@@ -1197,6 +1369,15 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             f"(profile={status['default_profile']}, provider={status['default_provider']}, "
             f"calls={status['stats']['total_calls']}, cost=${status['stats']['total_cost']:.4f})"
         )
+        if name == "worker_dashboard" and not _is_antigravity_host():
+            url = dashboard.ensure_background_server(active_tasks_provider=_snapshot_active_tasks)
+            status["dashboard_url"] = url
+            if args.get("open_browser", True) and os.environ.get("LLM_WORKER_NO_BROWSER") != "1":
+                try:
+                    dashboard.open_app_window(url)
+                except Exception:
+                    pass
+            summary = f"{summary}\nControl panel running at: {url}"
         return _text_result(summary, structured=status)
 
     if name == "worker_set_mode":
@@ -1224,21 +1405,80 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         pname = str(args.get("name", "")).strip()
         base_url = str(args.get("base_url", "")).strip().rstrip("/")
         model = str(args.get("model", "")).strip()
+        raw_key_or_env = str(args.get("api_key_env", "")).strip()
         if not pname or not base_url or not model:
             return _text_result("Missing name, base_url, or model", is_error=True)
-        cfg.setdefault("providers", {})[pname] = {
+        entry: dict[str, Any] = {
             "base_url": base_url,
             "model": model,
-            "api_key_env": str(args.get("api_key_env", "")).strip(),
+            "api_key_env": "",
             "requires_key": bool(args.get("requires_key", False)),
         }
+        if raw_key_or_env:
+            if worker.is_env_var_name(raw_key_or_env):
+                entry["api_key_env"] = raw_key_or_env
+            else:
+                entry["api_key"] = worker.normalize_direct_key(raw_key_or_env)
+        try:
+            t_val = int(args.get("timeout") or 180)
+        except (TypeError, ValueError):
+            t_val = 180
+        if 10 <= t_val <= 900 and t_val != 180:
+            entry["timeout"] = t_val
+        if bool(args.get("is_local", False)):
+            entry["is_local"] = True
+        else:
+            in_p = args.get("input_price_per_m")
+            out_p = args.get("output_price_per_m")
+            if in_p is not None and str(in_p).strip() != "":
+                try:
+                    entry["input_price_per_m"] = float(in_p)
+                except (TypeError, ValueError):
+                    pass
+            if out_p is not None and str(out_p).strip() != "":
+                try:
+                    entry["output_price_per_m"] = float(out_p)
+                except (TypeError, ValueError):
+                    pass
+        cfg.setdefault("providers", {})[pname] = entry
         if not cfg.get("default_provider"):
             cfg["default_provider"] = pname
         fb = cfg.setdefault("fallback_chain", [])
         if pname not in fb:
             fb.append(pname)
         worker.save_config(cfg, cfg_path)
-        return _text_result(f"Saved provider {pname}", structured=dashboard.build_status_payload())
+        return _text_result(f"Saved provider {pname}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
+
+    if name == "worker_app_set_active":
+        pname = str(args.get("provider", "")).strip()
+        if pname not in (cfg.get("providers") or {}):
+            return _text_result(f"Unknown provider: {pname}", is_error=True)
+        cfg["default_provider"] = pname
+        cfg["default_profile"] = ""
+        worker.save_config(cfg, cfg_path)
+        return _text_result(f"Active model: {pname}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
+
+    if name == "worker_app_set_reasoning":
+        level = str(args.get("level", "auto")).strip().lower()
+        if level not in ("auto", "none", "low", "medium", "high", "max"):
+            return _text_result(f"Invalid reasoning level: {level}", is_error=True)
+        cfg["default_reasoning_effort"] = level
+        worker.save_config(cfg, cfg_path)
+        return _text_result(f"Reasoning effort: {level}", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
+
+    if name == "worker_app_set_timeout":
+        pname = str(args.get("name", "")).strip()
+        if pname not in (cfg.get("providers") or {}):
+            return _text_result(f"Unknown provider: {pname}", is_error=True)
+        try:
+            t_val = int(args.get("timeout", 180))
+        except (TypeError, ValueError):
+            return _text_result("Invalid timeout value", is_error=True)
+        if not (10 <= t_val <= 900):
+            return _text_result("Timeout must be between 10 and 900 seconds", is_error=True)
+        cfg["providers"][pname]["timeout"] = t_val
+        worker.save_config(cfg, cfg_path)
+        return _text_result(f"Timeout for {pname}: {t_val}s", structured=dashboard.build_status_payload(active_tasks=_snapshot_active_tasks()))
 
     if name == "worker_app_delete_provider":
         pname = str(args.get("name", "")).strip()
@@ -1335,7 +1575,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             with _TASKS_LOCK:
                 _ACTIVE_TASKS.pop(tid, None)
         if not res["ok"]:
-            return _text_result(res.get("error", "Worker failed"), is_error=True)
+            return _text_result(_format_worker_error(cfg, res.get("error", "Worker failed")), is_error=True)
         meta = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s]"
         return _text_result(f"{meta}\n\n{res['output']}")
 
@@ -1370,7 +1610,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             with _TASKS_LOCK:
                 _ACTIVE_TASKS.pop(tid, None)
         if not res["ok"]:
-            return _text_result(res.get("error", "Worker edit failed"), is_error=True)
+            return _text_result(_format_worker_error(cfg, res.get("error", "Worker edit failed")), is_error=True)
         header = f"[{res['provider']}/{res['model']} | {res['elapsed_s']}s | blocks={res['applied_blocks']}]"
         warn = f"\nWARNING: {res['warning']}" if res.get("warning") else ""
         diff = res.get("diff") or "(no changes)"
@@ -1404,6 +1644,10 @@ def main() -> int:
             params = msg.get("params") or {}
 
             if method == "initialize":
+                global _DETECTED_HOST
+                detected = _detect_host_from_client_info(params.get("clientInfo"))
+                if detected:
+                    _DETECTED_HOST = detected
                 _reply(
                     msg_id,
                     {
@@ -1415,9 +1659,9 @@ def main() -> int:
             elif method.startswith("notifications/"):
                 continue
             elif method == "tools/list":
-                _reply(msg_id, {"tools": TOOLS})
+                _reply(msg_id, {"tools": _get_visible_tools()})
             elif method == "resources/list":
-                _reply(msg_id, {"resources": RESOURCES})
+                _reply(msg_id, {"resources": RESOURCES if _is_antigravity_host() else []})
             elif method == "resources/read":
                 uri = str(params.get("uri", ""))
                 if uri == APP_URI:
