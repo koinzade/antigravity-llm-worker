@@ -25,7 +25,7 @@ Your main AI agent (**Antigravity**, **Claude Code**, or **OpenAI Codex**) is gr
 
 ## Quick Start (Web Panel)
 
-Just open the web panel — **all settings load automatically**, and the terminal closes on its own on Windows:
+Just open the web panel — **all settings load automatically**:
 
 - **Windows:** Double-click **`Launch Dashboard.bat`**
 - **macOS / Linux:** Run `./launch-dashboard.sh`
