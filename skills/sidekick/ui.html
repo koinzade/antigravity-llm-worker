@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en" data-host="__SIDEKICK_HOST__">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidekick</title>
+<!--
+  One UI for both places Sidekick shows up:
+    data-host="web"  served by dashboard.py, talks to /api/*
+    data-host="mcp"  Antigravity side pane, talks to the host over postMessage
+  Everything below the two transports is shared.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#eff2f0, #1d2220);
+    --surface: light-dark(#ffffff, #262c29);
+    --field: light-dark(#ffffff, #1d2220);
+    --hover: light-dark(#f3f6f4, #2e3532);
+    --line: light-dark(#d5dcd8, #3b4440);
+    --field-line: light-dark(#84918b, #77857e);
+    --ink: light-dark(#18211d, #e7ece9);
+    --soft: light-dark(#55625c, #a5b1ab);
+    --green: light-dark(#0c6b49, #6fd3a6);
+    --green-wash: light-dark(#e5f2ec, #24392f);
+    --on-green: light-dark(#ffffff, #10261c);
+    --red: light-dark(#a8322a, #f19a90);
+    --in: light-dark(#a9b7b0, #63716b);
+    --band: light-dark(#0f5a3f, #154a37);
+    --band-ink: #f2f9f5;
+    --band-soft: #b9d8ca;
+    --band-line: rgba(255, 255, 255, .2);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--page); color: var(--ink);
+    font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-text-size-adjust: 100%;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  ul { list-style: none; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .soft { color: var(--soft); }
+  .bad { color: var(--red); }
+  .good { color: var(--green); }
+  .break { overflow-wrap: anywhere; }
+
+  .page { max-width: 1120px; margin: 0 auto; padding: 20px; }
+
+  /* Status band: its colour is the state */
+  .band { background: var(--band); color: var(--band-ink); border-radius: 10px; padding: 16px 22px 18px; }
+  .band[data-tone="off"] {
+    --band: light-dark(#d9dfdc, #343c38); --band-ink: var(--ink);
+    --band-soft: light-dark(#4b5751, #b3beb8); --band-line: light-dark(#b9c3be, #4b5550);
+  }
+  .band[data-tone="warn"] { --band: light-dark(#7a4a06, #64400d); --band-ink: #fff8ea; --band-soft: #f0d9ae; }
+  .band :focus-visible { outline-color: var(--band-ink); }
+  .bar { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 9px; margin-right: auto; font-weight: 600; }
+  .brand svg { width: 20px; height: 20px; }
+  .brand small { font-size: 12.5px; font-weight: 400; color: var(--band-soft); }
+  .link { background: none; border: 0; padding: 5px 2px; cursor: pointer; color: var(--band-soft); font-size: 13px; border-radius: 4px; }
+  .link:hover { color: var(--band-ink); text-decoration: underline; text-underline-offset: 3px; }
+  .power { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 4px 0; cursor: pointer; font-weight: 600; border-radius: 4px; color: var(--band-ink); }
+  .power i { width: 38px; height: 22px; border-radius: 11px; border: 2px solid currentColor; position: relative; }
+  .power i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: currentColor; transition: transform .15s; }
+  .power[aria-checked="true"] i::after { transform: translateX(16px); }
+  .band h1 {
+    font: 600 28px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+    letter-spacing: -.012em; margin: 20px 0 4px; overflow-wrap: anywhere; text-wrap: balance;
+  }
+  .band p { color: var(--band-soft); max-width: 75ch; overflow-wrap: anywhere; }
+  .totals { display: flex; flex-wrap: wrap; gap: 10px 36px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--band-line); }
+  .totals dd { font-size: 17px; font-weight: 600; line-height: 1.25; }
+  .totals dt { font-size: 12.5px; color: var(--band-soft); }
+  .totals div { display: flex; flex-direction: column-reverse; }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px 36px; margin-top: 26px; align-items: start; }
+  .col { display: grid; gap: 28px; min-width: 0; }
+  .head { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; min-height: 32px; margin-bottom: 8px; }
+  .head h2 { font-size: 16px; font-weight: 600; margin-right: auto; }
+  .note { font-size: 13px; color: var(--soft); }
+
+  .btn { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn.main { background: var(--green); border-color: var(--green); color: var(--on-green); font-weight: 600; }
+  .btn.main:hover { filter: brightness(1.08); }
+  .btn.quiet { background: none; border-color: transparent; color: var(--soft); padding: 5px 7px; }
+  .btn.quiet:hover { color: var(--ink); background: var(--hover); }
+  .btn.danger { color: var(--red); }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  .sheet { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .empty { padding: 18px 16px; color: var(--soft); }
+
+  /* Models */
+  .model + .model { border-top: 1px solid var(--line); }
+  .model-row { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 0 12px 0 0; }
+  .pick { flex: 1 1 260px; min-width: 0; display: flex; gap: 12px; align-items: center; padding: 12px 0 12px 16px; cursor: pointer; }
+  .pick input { width: 17px; height: 17px; flex: none; accent-color: var(--green); }
+  .pick b { font-weight: 600; }
+  .pick span { min-width: 0; overflow-wrap: anywhere; }
+  .pick span span { display: block; font-size: 13px; color: var(--soft); }
+  .model.now { background: var(--green-wash); }
+  .role { font-size: 13px; color: var(--soft); }
+  .now .role { color: var(--green); font-weight: 600; }
+  .now .model-row .btn { background: transparent; border-color: var(--field-line); }
+  .result { flex-basis: 100%; padding: 0 0 11px 45px; font-size: 13px; overflow-wrap: anywhere; }
+
+  .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; padding: 16px; }
+  .model .form { border-top: 1px solid var(--line); padding-left: 45px; background: var(--surface); }
+  .form .wide { grid-column: 1 / -1; }
+  .field > label, .field > .cap { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .field input, .field select { width: 100%; background: var(--field); border: 1px solid var(--field-line); border-radius: 6px; padding: 6px 9px; }
+  .field .note { margin-top: 4px; }
+  .check { display: flex; gap: 8px; align-items: center; }
+  .check input { width: 16px; height: 16px; accent-color: var(--green); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .push { margin-left: auto; }
+  .options { max-height: 190px; overflow-y: auto; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .options button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 10px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
+  .options button:hover, .options button:focus-visible { background: var(--green-wash); outline-offset: -2px; }
+  .options p { padding: 7px 10px; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
+  details > summary { cursor: pointer; font-size: 13px; color: var(--soft); width: fit-content; border-radius: 4px; }
+  details > .form { padding: 12px 0 0; }
+
+  /* Tasks */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 400; color: var(--soft); padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 8px 10px; vertical-align: top; }
+  tbody tr + tr td { border-top: 1px solid var(--line); }
+  th:first-child, td:first-child { padding-left: 16px; }
+  th:last-child, td:last-child { padding-right: 16px; }
+  .n { text-align: right; white-space: nowrap; }
+  td .soft { display: block; overflow-wrap: anywhere; }
+  .key { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--in); margin: 0 3px 0 5px; }
+  .key.out { background: var(--green); }
+  .tok { display: flex; height: 4px; margin-top: 5px; justify-content: flex-end; gap: 1px; }
+  .tok i { background: var(--in); border-radius: 1px; }
+  .tok i + i { background: var(--green); }
+  .more { border-top: 1px solid var(--line); padding: 7px 9px; }
+
+  /* Thinking */
+  .seg { display: flex; border: 1px solid var(--field-line); border-radius: 7px; overflow: hidden; background: var(--surface); margin-bottom: 8px; }
+  .seg label { flex: 1 1 auto; text-align: center; font-size: 13px; padding: 6px 3px; cursor: pointer; }
+  .seg label + label { border-left: 1px solid var(--line); }
+  .seg label:hover { background: var(--hover); }
+  .seg label:has(:checked) { background: var(--green); color: var(--on-green); font-weight: 600; }
+  .seg label:has(:focus-visible) { outline: 2px solid var(--green); outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--surface); }
+
+  .rows > li { padding: 9px 0; border-top: 1px solid var(--line); }
+  .rows > li:first-child { border-top: 0; padding-top: 0; }
+  .share { height: 4px; border-radius: 2px; background: var(--line); margin: 6px 0 5px; overflow: hidden; }
+  .share i { display: block; height: 100%; background: var(--green); }
+  .rows .actions { margin-top: 6px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 5;
+    max-width: calc(100vw - 32px); padding: 9px 15px; border-radius: 7px;
+    background: light-dark(#18211d, #e7ece9); color: light-dark(#fff, #18211d); font-size: 13px;
+    visibility: hidden; opacity: 0; transition: opacity .15s; overflow-wrap: anywhere;
+  }
+  .toast.show { visibility: visible; opacity: 1; }
+
+  @media (max-width: 900px) {
+    .cols { grid-template-columns: minmax(0, 1fr); margin-top: 22px; gap: 24px; }
+    .col { display: contents; }
+    #models { order: 1; } #thinking { order: 2; } #tasks { order: 3; } #usage { order: 4; } #agents { order: 5; }
+    .seg { max-width: 440px; }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 10px; }
+    .band { padding: 12px 14px 14px; }
+    .band h1 { font-size: 22px; margin-top: 14px; }
+    .totals { gap: 8px 22px; margin-top: 14px; padding-top: 11px; }
+    .totals dd { font-size: 15px; }
+    .form { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+    .model .form { padding-left: 14px; }
+    .model-row { padding: 0 10px 10px 43px; }
+    .pick { flex-basis: 100%; margin-left: -43px; padding: 11px 0 0 14px; }
+    .role { margin-right: auto; }
+    .result { padding: 0; }
+    /* Each task becomes two lines: what and cost, then the numbers */
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    table, tbody { display: block; }
+    tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 14px; padding: 9px 14px; }
+    tbody tr + tr { border-top: 1px solid var(--line); }
+    #taskBody td { display: block; padding: 0; border: 0; text-align: left; }
+    #taskBody .what { order: 1; grid-column: 1 / 3; }
+    #taskBody .cost { order: 2; text-align: right; }
+    #taskBody .tokens { order: 3; }
+    #taskBody .time { order: 4; }
+    #taskBody .speed { order: 5; text-align: right; }
+    .tok { justify-content: flex-start; max-width: 150px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="band" id="band" data-tone="off">
+    <div class="bar">
+      <div class="brand">
+        <svg viewBox="0 0 40 32" fill="currentColor" aria-hidden="true"><rect width="16" height="32" rx="4"/><rect x="24" width="16" height="14" rx="4"/><rect x="24" y="18" width="16" height="14" rx="4"/><path d="M16 6h8v3h-8zM16 23h8v3h-8z"/></svg>
+        Sidekick <small id="version"></small>
+      </div>
+      <button class="link" data-act="update" id="update">Check for updates</button>
+      <button class="power" role="switch" aria-checked="false" aria-label="Sidekick" data-act="power" id="power"><i></i><span>Off</span></button>
+    </div>
+    <h1 id="headline">Loading</h1>
+    <p id="subline"></p>
+    <dl class="totals" id="totals"></dl>
+  </header>
+
+  <main class="cols">
+    <div class="col">
+      <section id="models" aria-labelledby="h-models">
+        <div class="head">
+          <h2 id="h-models">Models</h2>
+          <button class="btn" data-act="add-open" id="addBtn" aria-expanded="false" aria-controls="addForm">Add a model</button>
+        </div>
+        <form class="sheet form" id="addForm" style="margin-bottom:12px" hidden autocomplete="off">
+          <div class="field">
+            <label for="fPreset">Service</label>
+            <select id="fPreset"></select>
+          </div>
+          <div class="field">
+            <label for="fName">Name in this list</label>
+            <input id="fName" required maxlength="60">
+          </div>
+          <div class="field wide">
+            <label for="fUrl">Address</label>
+            <input id="fUrl" type="url" required placeholder="http://localhost:8000/v1">
+          </div>
+          <div class="field wide">
+            <label for="fKey">API key</label>
+            <input id="fKey" spellcheck="false" aria-describedby="fKeyNote">
+            <p class="note" id="fKeyNote">Paste the key, or type the name of an environment variable that holds it. Leave empty if the service doesn't need one.</p>
+          </div>
+          <div class="field wide">
+            <label for="fModel">Model</label>
+            <input id="fModel" required spellcheck="false" placeholder="Type to search this service's models">
+            <div class="options" id="fOptions" hidden></div>
+          </div>
+          <label class="check wide"><input type="checkbox" id="fLocal"> Runs on my own hardware, so it costs nothing</label>
+          <details class="wide">
+            <summary>Timeout and prices</summary>
+            <div class="form">
+              <div class="field wide"><label for="fTimeout">Timeout in seconds</label><input id="fTimeout" type="number" min="10" max="900" value="180"></div>
+              <div class="field" data-price><label for="fIn">Input price, $ per million tokens</label><input id="fIn" type="number" min="0" step="any" placeholder="Automatic"></div>
+              <div class="field" data-price><label for="fOut">Output price, $ per million tokens</label><input id="fOut" type="number" min="0" step="any" placeholder="Automatic"></div>
+            </div>
+          </details>
+          <div class="actions wide">
+            <button class="btn main" id="fSave">Add model</button>
+            <button class="btn quiet" type="button" data-act="add-close">Cancel</button>
+            <span class="note bad" id="fError" role="alert"></span>
+          </div>
+        </form>
+        <ul class="sheet" id="modelList"></ul>
+      </section>
+
+      <section id="tasks" aria-labelledby="h-tasks">
+        <div class="head"><h2 id="h-tasks">Tasks</h2><span class="actions" id="taskTools"></span></div>
+        <div class="sheet" id="taskBody"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section id="thinking" aria-labelledby="h-thinking">
+        <div class="head"><h2 id="h-thinking">Thinking effort</h2></div>
+        <div class="seg" id="effort" role="radiogroup" aria-labelledby="h-thinking"></div>
+        <p class="note" id="effortNote"></p>
+      </section>
+      <section id="usage" aria-labelledby="h-usage" hidden>
+        <div class="head"><h2 id="h-usage">Usage by model</h2></div>
+        <ul class="rows" id="usageList"></ul>
+      </section>
+      <section id="agents" aria-labelledby="h-agents" hidden>
+        <div class="head"><h2 id="h-agents">Connected agents</h2></div>
+        <ul class="rows" id="agentList"></ul>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(function () {
+  "use strict";
+  const HOST = document.documentElement.dataset.host;
+  const $ = (id) => document.getElementById(id);
+
+  /* ---------- Transports: both expose the same methods ---------- */
+
+  function webTransport() {
+    async function call(path, body) {
+      const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+      const data = await r.json();
+      if (data.ok === false || !r.ok) throw new Error(data.error || "Request failed (" + r.status + ")");
+      return data;
+    }
+    const status = () => call("/api/status");
+    const then = (path) => async (body) => { await call(path, body); return status(); };
+    return {
+      start: async (onReady) => onReady(),
+      status,
+      power: then("/api/toggle"),
+      active: then("/api/active"),
+      effort: then("/api/reasoning"),
+      model: then("/api/model"),
+      timeout: then("/api/provider/timeout"),
+      add: then("/api/provider/add"),
+      remove: then("/api/provider/delete"),
+      clearLogs: then("/api/logs/clear"),
+      ping: (provider) => call("/api/check", { provider }),
+      models: async (provider, q) => (await call("/api/models?" + new URLSearchParams({ provider, q }))).models,
+      preview: async (base_url, api_key_env, q) => (await call("/api/models/preview", { base_url, api_key_env, q })).models,
+      checkUpdate: () => call("/api/update/check", {}),
+      applyUpdate: (zipball_url) => call("/api/update/apply", { zipball_url }),
+      agents: async () => (await call("/api/integrations")).integrations,
+      agent: (target, install) => call("/api/integrations/" + (install ? "install" : "remove"), { target }),
+    };
+  }
+
+  function mcpTransport() {
+    let nextId = 1;
+    const pending = new Map();
+    const post = (msg) => window.parent.postMessage(Object.assign({ jsonrpc: "2.0" }, msg), "*");
+    const rpc = (method, params, wait) => new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error("Antigravity did not answer in time.")); }, wait || 15000);
+      pending.set(id, { resolve, reject, timer });
+      post({ id, method, params: params || {} });
+    });
+    async function tool(name, args, wait) {
+      const res = await rpc("tools/call", { name, arguments: args || {} }, wait);
+      const text = res && res.content && res.content[0] && res.content[0].text;
+      if (!res || res.isError) throw new Error(text || "Request failed");
+      const data = res.structuredContent || JSON.parse(text);
+      if (data.ok === false) throw new Error(data.error || "Request failed");
+      return data;
+    }
+    const applyTheme = (ctx) => { if (ctx && (ctx.theme === "light" || ctx.theme === "dark")) document.documentElement.dataset.theme = ctx.theme; };
+    window.addEventListener("message", (ev) => {
+      const m = ev.data;
+      if (ev.source !== window.parent || !m || typeof m !== "object") return;
+      if (m.id != null && pending.has(m.id)) {
+        const p = pending.get(m.id);
+        pending.delete(m.id);
+        clearTimeout(p.timer);
+        if (m.error) p.reject(new Error(m.error.message || "Request failed")); else p.resolve(m.result);
+      } else if (m.method === "ui/notifications/tool-result" && m.params && m.params.structuredContent && m.params.structuredContent.providers) {
+        render(m.params.structuredContent);
+      } else if (m.method === "ui/notifications/host-context-changed") {
+        applyTheme(m.params);
+      }
+    });
+    return {
+      async start(onReady) {
+        const res = await rpc("ui/initialize", {
+          protocolVersion: "2026-01-26",
+          appInfo: { name: "sidekick-panel", version: "2.0.0" },
+          appCapabilities: {},
+        });
+        applyTheme(res && res.hostContext);
+        post({ method: "ui/notifications/initialized", params: {} });
+        onReady();
+      },
+      status: () => tool("sidekick_status"),
+      power: (a) => tool("sidekick_set_mode", a),
+      active: (a) => tool("sidekick_app_set_active", a),
+      effort: (a) => tool("sidekick_app_set_reasoning", a),
+      model: (a) => tool("sidekick_set_mode", a),
+      timeout: (a) => tool("sidekick_app_set_timeout", a),
+      add: (a) => tool("sidekick_app_save_provider", a),
+      remove: (a) => tool("sidekick_app_delete_provider", a),
+      clearLogs: () => tool("sidekick_app_clear_logs"),
+      ping: (provider) => tool("sidekick_app_ping", { provider }),
+      models: async (provider, q) => (await tool("sidekick_app_fetch_models", { provider, q }, 20000)).models,
+      preview: async (base_url, api_key_env, q) => (await tool("sidekick_app_fetch_models", { base_url, api_key_env, q }, 20000)).models,
+      checkUpdate: () => tool("sidekick_app_check_update", {}, 20000),
+      applyUpdate: (zipball_url) => tool("sidekick_app_apply_update", { zipball_url }, 60000),
+      agents: null,
+    };
+  }
+
+  const host = HOST === "mcp" ? mcpTransport() : webTransport();
+
+  /* ---------- Helpers ---------- */
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const num = (n) => Number(n || 0).toLocaleString("en-US");
+  const plural = (n, word) => num(n) + " " + word + (n === 1 ? "" : "s");
+  function money(v) {
+    v = Number(v || 0);
+    if (!v) return "$0";
+    if (v < 0.0001) return "<$0.0001";
+    return "$" + v.toFixed(v < 1 ? 4 : 2);
+  }
+  function duration(s) {
+    s = Number(s || 0);
+    if (s < 60) return s.toFixed(1) + " s";
+    if (s < 3600) return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s";
+    return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+  }
+  function when(iso) {
+    const d = new Date(iso);
+    if (!iso || isNaN(d)) return "";
+    const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === new Date().toDateString()) return time;
+    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", " + time;
+  }
+  const fileName = (p) => String(p || "").split(/[\\/]/).pop();
+
+  let toastTimer;
+  function toast(msg, isError) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), isError ? 7000 : 2800);
+  }
+
+  // Only touches the DOM when the markup changed, so polling never disturbs
+  // focus, half-typed values or an open list.
+  function put(el, html) {
+    if (el._html === html) return;
+    const active = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    const typed = {};
+    el.querySelectorAll("[data-keep]").forEach((i) => { typed[i.dataset.keep] = i.value; });
+    el.innerHTML = html;
+    el._html = html;
+    el.querySelectorAll("[data-keep]").forEach((i) => { if (i.dataset.keep in typed) i.value = typed[i.dataset.keep]; });
+    if (active) {
+      const again = Array.from(el.querySelectorAll("[data-k]")).find((n) => n.dataset.k === active);
+      if (again) again.focus();
+    }
+  }
+
+  function debounce(fn, ms) {
+    let t;
+    return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+  }
+
+  /* ---------- State ---------- */
+
+  let S = null;
+  let agents = [];
+  let offline = false;
+  let update = null;
+  const ui = { edit: null, confirm: null, all: false, showTasks: true, pings: {} };
+  try { ui.showTasks = localStorage.getItem("sidekick_tasks") !== "hidden"; } catch (e) { /* storage blocked */ }
+
+  const EFFORTS = {
+    auto: ["Auto", "Sidekick picks a level to match each task."],
+    none: ["Off", "No thinking. Fastest answers, whatever the agent asks for."],
+    low: ["Low", "A little thinking on every task, whatever the agent asks for."],
+    medium: ["Medium", "Moderate thinking on every task, whatever the agent asks for."],
+    high: ["High", "Deep thinking on every task. Slower and uses more tokens."],
+    max: ["Max", "As much thinking as the model allows. Slowest and uses the most tokens."],
+  };
+
+  // Same order as resolve_candidates() in worker.py
+  function lineup(s) {
+    const providers = s.providers || {};
+    const profile = (s.profiles || {})[s.default_profile];
+    const first = profile ? profile.provider : s.default_provider;
+    const active = providers[first] ? first : null;
+    const backups = (s.fallback_chain || []).filter((n, i, all) => providers[n] && n !== active && all.indexOf(n) === i);
+    const rest = Object.keys(providers).filter((n) => n !== active && !backups.includes(n));
+    return {
+      active, backups, profile: profile ? s.default_profile : null,
+      model: active ? (profile && profile.model) || providers[active].model : "",
+      order: (active ? [active] : []).concat(backups, rest),
+    };
+  }
+  const keyMissing = (p) => p.requires_key && !p.key_set;
+
+  /* ---------- Rendering ---------- */
+
+  function bandText(s, l) {
+    const p = l.active && s.providers[l.active];
+    if (offline) return ["warn", "Can't reach Sidekick", HOST === "web" ? "The dashboard stopped running. Start it again and this page will reconnect by itself." : "The panel lost its connection. It will keep trying."];
+    if (!s.enabled) return ["off", "Sidekick is off", "Your agent does all the work itself until you turn it back on."];
+    if (!Object.keys(s.providers || {}).length) return ["warn", "Add a model to get started", "Sidekick hands routine work to a model you choose. It can run on this computer or in the cloud."];
+    if (!p) return ["warn", "Choose a model", "None of the models below is selected, so tasks have nowhere to go."];
+    if (keyMissing(p)) return ["warn", l.active + " needs an API key", p.api_key_env
+      ? "Set the environment variable " + p.api_key_env + " and restart Sidekick, or add the model again with the key pasted in."
+      : "Add the model again with the key pasted in."];
+    const running = s.active_tasks || [];
+    if (running.length) {
+      const list = running.map((t) => (t.target ? "Writing " + fileName(t.target) : "Answering a question") + ", " + duration(t.elapsed_s)).join(". ");
+      return ["on", running.length === 1 ? l.active + " is working" : plural(running.length, "task") + " running", list + "."];
+    }
+    const backup = l.backups.length ? " If it fails, " + l.backups[0] + " takes over." : " There is no backup if it fails.";
+    return ["on", "Work goes to " + l.active, l.model + (l.profile ? ", profile " + l.profile : "") + "." + backup];
+  }
+
+  function renderBand(s, l) {
+    const [tone, title, sub] = bandText(s, l);
+    $("band").dataset.tone = tone;
+    if ($("headline").textContent !== title) $("headline").textContent = title;
+    if ($("subline").textContent !== sub) $("subline").textContent = sub;
+    $("version").textContent = "v" + s.version;
+    $("power").setAttribute("aria-checked", String(!!s.enabled));
+    $("power").lastElementChild.textContent = s.enabled ? "On" : "Off";
+    const t = s.stats || {};
+    const speed = t.total_elapsed_s > 0 ? Math.round(t.completion_tokens / t.total_elapsed_s) : 0;
+    const items = !t.total_calls ? [] : [
+      [num(t.total_calls), t.total_calls === 1 ? "task" : "tasks"],
+      [num(t.total_tokens), "tokens, " + num(t.prompt_tokens) + " in and " + num(t.completion_tokens) + " out"],
+      [money(t.total_cost), "spent"],
+      [duration(t.total_elapsed_s), "working time"],
+    ].concat(speed ? [[num(speed), "tokens per second"]] : []);
+    $("totals").hidden = !items.length;
+    put($("totals"), items.map(([v, k]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(""));
+  }
+
+  function editForm(name, p, k) {
+    const key = p.key_set ? "Key is set" : p.requires_key ? "Key missing" + (p.api_key_env ? ": " + p.api_key_env : "") : "No key needed";
+    const actions = ui.confirm === "remove:" + name
+      ? `<span>Remove ${esc(name)} and its profiles?</span>
+         <button class="btn danger" type="button" data-act="remove" data-name="${esc(name)}" data-k="yes${k}">Remove</button>
+         <button class="btn quiet" type="button" data-act="cancel" data-k="no${k}">Keep it</button>`
+      : `<button class="btn main" data-k="save${k}">Save</button>
+         <button class="btn quiet" type="button" data-act="edit" data-name="${esc(name)}" data-k="close${k}">Close</button>
+         <button class="btn quiet danger push" type="button" data-act="ask-remove" data-name="${esc(name)}" data-k="ask${k}">Remove</button>`;
+    return `<form class="form" data-edit="${esc(name)}" autocomplete="off">
+      <div class="field wide"><label for="m${k}">Model</label>
+        <input id="m${k}" data-keep="m${k}" data-k="m${k}" data-search="${esc(name)}" value="${esc(p.model)}" required spellcheck="false">
+        <div class="options" hidden></div></div>
+      <div class="field"><label for="t${k}">Timeout in seconds</label>
+        <input id="t${k}" data-keep="t${k}" data-k="t${k}" type="number" min="10" max="900" required value="${Number(p.timeout || 180)}"></div>
+      <div class="field"><span class="cap">Connection</span><p class="note break">${esc(p.base_url)}<br>${esc(key)}</p></div>
+      <div class="actions wide">${actions}</div></form>`;
+  }
+
+  function renderModels(s, l) {
+    if (!l.order.length) {
+      put($("modelList"), `<li class="empty">Nothing here yet. Choose "Add a model" to connect Ollama, LM Studio, OpenRouter or any OpenAI-compatible service.</li>`);
+      return;
+    }
+    put($("modelList"), l.order.map((name) => {
+      const p = s.providers[name];
+      const now = name === l.active;
+      const b = l.backups.indexOf(name);
+      const role = now ? "In use" : b < 0 ? "Not a backup" : l.backups.length > 1 ? "Backup " + (b + 1) : "Backup";
+      const k = esc(name);
+      const ping = ui.pings[name];
+      const open = ui.edit === name;
+      const result = ping ? `<p class="result ${ping.tone}" role="status">${esc(ping.text)}</p>`
+        : keyMissing(p) ? `<p class="result bad">API key missing${p.api_key_env ? ": " + esc(p.api_key_env) + " is not set" : ""}</p>` : "";
+      return `<li class="model${now ? " now" : ""}">
+        <div class="model-row">
+          <label class="pick"><input type="radio" name="active" value="${k}" data-k="r${k}"${now ? " checked" : ""}>
+            <span><b>${k}</b><span>${esc(now ? l.model : p.model)}</span></span></label>
+          <span class="role">${role}</span>
+          <button class="btn" data-act="ping" data-name="${k}" data-k="p${k}" aria-label="Test ${k}">Test</button>
+          <button class="btn" data-act="edit" data-name="${k}" data-k="e${k}" aria-label="Edit ${k}" aria-expanded="${open}">Edit</button>
+          ${result}
+        </div>${open ? editForm(name, p, k) : ""}</li>`;
+    }).join(""));
+  }
+
+  function taskRow(r, max) {
+    const what = r.patch_mode ? "Edited" : r.wrote_file ? "Wrote" : "Answered";
+    const file = fileName(r.target);
+    const tin = r.prompt_tokens || 0, tout = r.completion_tokens || 0;
+    const real = r.gen_tps > 0;
+    const speed = real ? Math.round(r.gen_tps) : r.elapsed_s > 0 ? Math.round(tout / r.elapsed_s) : 0;
+    const local = r.cost_source === "local";
+    return `<tr>
+      <td class="what">${file && what !== "Answered" ? what + " " + esc(file) : what === "Answered" ? "Answered a question" : what + " a file"}
+        <span class="soft">${esc(r.model)}${r.ts ? ", " + esc(when(r.ts)) : ""}</span></td>
+      <td class="n tokens">${num(tin)} / ${num(tout)}<span class="tok" aria-hidden="true"><i style="width:${(tin / max * 100).toFixed(1)}%"></i><i style="width:${(tout / max * 100).toFixed(1)}%"></i></span></td>
+      <td class="n time">${duration(r.elapsed_s)}</td>
+      <td class="n speed" title="${real ? "Reported by the server" : "Average over the whole request, including network and loading"}">${speed ? num(speed) + " tok/s" : "\u2013"}</td>
+      <td class="n cost"${r.cost_estimated ? ' title="Estimated from list prices"' : ""}>${local ? "Free" : (r.cost_estimated && r.cost ? "~" : "") + money(r.cost)}</td></tr>`;
+  }
+
+  function renderTasks(s) {
+    const recent = (s.stats || {}).recent || [];
+    const hide = `<button class="btn quiet" data-act="tasks-toggle" data-k="tt" aria-expanded="${ui.showTasks}">${ui.showTasks ? "Hide" : "Show"}</button>`;
+    put($("taskTools"), !recent.length ? "" : ui.confirm === "clear"
+      ? `<span class="note">Delete all task history and totals?</span>
+         <button class="btn danger" data-act="clear" data-k="cy">Delete</button><button class="btn quiet" data-act="cancel" data-k="cn">Keep it</button>`
+      : (ui.showTasks ? `<button class="btn quiet" data-act="csv" data-k="csv">Copy as CSV</button><button class="btn quiet" data-act="ask-clear" data-k="ca">Clear history</button>` : "") + hide);
+    $("taskBody").hidden = recent.length > 0 && !ui.showTasks;
+    if (!recent.length) {
+      put($("taskBody"), `<p class="empty">No tasks yet. They show up here when your agent hands work to Sidekick.</p>`);
+      return;
+    }
+    const rows = ui.all ? recent : recent.slice(0, 8);
+    const max = Math.max(1, ...recent.map((r) => (r.prompt_tokens || 0) + (r.completion_tokens || 0)));
+    put($("taskBody"), `<table><thead><tr><th>Task</th><th class="n">Tokens<i class="key"></i>in<i class="key out"></i>out</th>
+      <th class="n">Time</th><th class="n">Speed</th><th class="n">Cost</th></tr></thead>
+      <tbody>${rows.map((r) => taskRow(r, max)).join("")}</tbody></table>` +
+      (recent.length > 8 ? `<div class="more"><button class="btn quiet" data-act="all" data-k="all">${ui.all ? "Show fewer" : "Show the last " + recent.length}</button></div>` : ""));
+  }
+
+  function renderSide(s) {
+    const level = EFFORTS[s.default_reasoning_effort] ? s.default_reasoning_effort : "auto";
+    put($("effort"), Object.keys(EFFORTS).map((v) =>
+      `<label><input class="sr" type="radio" name="effort" value="${v}" data-k="${v}"${v === level ? " checked" : ""}>${EFFORTS[v][0]}</label>`).join(""));
+    $("effortNote").textContent = EFFORTS[level][1];
+
+    const t = s.stats || {};
+    const by = t.by_model || [];
+    $("usage").hidden = !by.length;
+    put($("usageList"), by.map((m) => {
+      const share = t.total_tokens ? Math.round(m.tokens / t.total_tokens * 100) : 0;
+      return `<li><div class="break">${esc(m.key)}</div><div class="share" aria-hidden="true"><i style="width:${share}%"></i></div>
+        <p class="note">${share}% of tokens, ${plural(m.calls, "task")}, ${money(m.cost)}</p></li>`;
+    }).join(""));
+  }
+
+  function renderAgents() {
+    $("agents").hidden = !agents.length;
+    put($("agentList"), agents.map((a) => {
+      const missing = [!a.skill_installed && "skill", !a.rules_installed && "rules"].filter(Boolean).join(" and ");
+      const state = a.connected ? (missing ? `<span class="bad">Connected, but ${missing} missing. Sync to repair.</span>` : `<span class="good">Connected</span>`)
+        : a.detected ? "Installed on this computer, not connected" : "Not found on this computer";
+      const btn = (act, label, main) => `<button class="btn${main ? " main" : ""}" data-act="agent" data-id="${esc(a.id)}" data-install="${act}" data-k="${esc(a.id + label)}" aria-label="${label} ${esc(a.name)}">${label}</button>`;
+      return `<li><div>${esc(a.name)}</div><p class="note" title="${esc(a.config_path)}">${state}</p>
+        <div class="actions">${a.connected ? btn(1, "Sync") + btn(0, "Disconnect") : btn(1, "Connect", a.detected)}</div></li>`;
+    }).join(""));
+  }
+
+  function render(s) {
+    if (s) S = s;
+    if (!S) return;
+    const l = lineup(S);
+    renderBand(S, l);
+    renderModels(S, l);
+    renderTasks(S);
+    renderSide(S);
+    renderAgents();
+  }
+
+  /* ---------- Actions ---------- */
+
+  // Run a change, show its result, and put the controls back if it failed.
+  let changes = 0;
+  async function run(promise, done) {
+    changes++;
+    try {
+      render(await promise);
+      if (done) toast(done);
+      return true;
+    } catch (e) {
+      ["modelList", "effort"].forEach((id) => { $(id)._html = null; });
+      render();
+      toast(e.message, true);
+      return false;
+    } finally { changes++; }
+  }
+
+  const act = {
+    power: () => run(host.power({ enabled: !S.enabled })),
+    edit(d) { ui.edit = ui.edit === d.name ? null : d.name; ui.confirm = null; render(); },
+    cancel() { ui.confirm = null; render(); },
+    "ask-remove"(d) { ui.confirm = "remove:" + d.name; render(); },
+    async remove(d) {
+      ui.confirm = null; ui.edit = null; delete ui.pings[d.name];
+      await run(host.remove({ name: d.name }), "Removed " + d.name);
+    },
+    async ping(d) {
+      ui.pings[d.name] = { tone: "soft", text: "Testing" };
+      render();
+      try {
+        const r = await host.ping(d.name);
+        ui.pings[d.name] = { tone: "good", text: "Works. Answered in " + r.latency_ms + " ms with " + plural(r.models_count, "model") + " available." };
+      } catch (e) {
+        ui.pings[d.name] = { tone: "bad", text: "Test failed: " + e.message };
+      }
+      render();
+    },
+    "tasks-toggle"() {
+      ui.showTasks = !ui.showTasks;
+      try { localStorage.setItem("sidekick_tasks", ui.showTasks ? "shown" : "hidden"); } catch (e) { /* storage blocked */ }
+      render();
+    },
+    all() { ui.all = !ui.all; render(); },
+    "ask-clear"() { ui.confirm = "clear"; render(); },
+    async clear() { ui.confirm = null; await run(host.clearLogs({}), "History deleted"); },
+    async csv() {
+      const rows = S.stats.recent;
+      const cell = (v) => {
+        v = String(v == null ? "" : v);
+        return '"' + (/^[=+\-@]/.test(v) ? "'" + v : v).replace(/"/g, '""') + '"';
+      };
+      const csv = ["index,timestamp,provider,model,prompt_tokens,completion_tokens,elapsed_s,cost,type"].concat(rows.map((r) =>
+        [r.index, r.ts, r.provider, r.model, r.prompt_tokens, r.completion_tokens, r.elapsed_s, r.cost, r.patch_mode ? "patch" : r.wrote_file ? "file" : "ask"].map(cell).join(","))).join("\n");
+      try {
+        await navigator.clipboard.writeText(csv);
+        toast("Copied " + plural(rows.length, "task"));
+      } catch (e) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+        a.download = "sidekick-tasks.csv";
+        a.click();
+        toast("Saved sidekick-tasks.csv");
+      }
+    },
+    async agent(d, el) {
+      el.disabled = true;
+      try {
+        const r = await host.agent(d.id, d.install === "1");
+        toast(r.message || "Updated");
+      } catch (e) { toast(e.message, true); }
+      el.disabled = false;
+      loadAgents();
+    },
+    async update(d, el) {
+      const label = (t) => { el.textContent = t; };
+      el.disabled = true;
+      try {
+        if (update) {
+          label("Installing");
+          const r = await host.applyUpdate(update.zipball_url || "");
+          update = null;
+          label("Restart to finish");
+          toast(r.message || "Update installed. Restart Sidekick to use it.");
+        } else {
+          label("Checking");
+          const r = await host.checkUpdate();
+          if (r.update_available) { update = r; label("Install v" + r.latest); }
+          else { label("Up to date"); setTimeout(() => { if (el.textContent === "Up to date") label("Check for updates"); }, 3000); }
+        }
+      } catch (e) {
+        label(update ? "Install v" + update.latest : "Check for updates");
+        toast("Update failed: " + e.message, true);
+      }
+      el.disabled = false;
+    },
+    "add-open"() { toggleAdd($("addForm").hidden); },
+    "add-close"() { toggleAdd(false); },
+  };
+
+  document.addEventListener("click", (ev) => {
+    const el = ev.target.closest("[data-act]");
+    if (el && (S || el.dataset.act.startsWith("add"))) act[el.dataset.act](el.dataset, el);
+  });
+  document.addEventListener("change", (ev) => {
+    const el = ev.target;
+    if (el.name === "active") run(host.active({ provider: el.value }));
+    else if (el.name === "effort") run(host.effort({ level: el.value }));
+  });
+
+  /* ---------- Model search, shared by the add and edit forms ---------- */
+
+  const searches = new WeakMap();
+  async function search(input, box, fetcher) {
+    const turn = (searches.get(input) || 0) + 1;
+    searches.set(input, turn);
+    box.hidden = false;
+    if (!box.childElementCount) box.innerHTML = "<p>Loading models</p>";
+    let html;
+    try {
+      const found = await fetcher();
+      html = found.length
+        ? found.slice(0, 40).map((m) => `<button type="button" data-model="${esc(m[0])}">${esc(m[0])}</button>`).join("")
+        : "<p>No model matches. You can still type its exact ID.</p>";
+    } catch (e) {
+      html = "<p>Couldn't load the list: " + esc(e.message) + ". You can still type the model's exact ID.</p>";
+    }
+    if (searches.get(input) === turn && document.contains(box)) box.innerHTML = html;
+  }
+  function hookPicker(root, inputSel, fetcherFor) {
+    const boxOf = (input) => input.parentElement.querySelector(".options");
+    const go = debounce((input, q) => {
+      const f = fetcherFor(input, q);
+      if (f && document.contains(input)) search(input, boxOf(input), f);
+    }, 300);
+    root.addEventListener("focusin", (ev) => { if (ev.target.matches(inputSel) && boxOf(ev.target).hidden) go(ev.target, ""); });
+    root.addEventListener("input", (ev) => { if (ev.target.matches(inputSel)) go(ev.target, ev.target.value.trim()); });
+    root.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-model]");
+      if (!b) return;
+      const box = b.parentElement;
+      const input = box.parentElement.querySelector("input");
+      input.value = b.dataset.model;
+      input.focus();
+      box.hidden = true;
+      box.innerHTML = "";
+      searches.set(input, (searches.get(input) || 0) + 1);
+    });
+  }
+
+  hookPicker($("modelList"), "[data-search]", (input, q) => () => host.models(input.dataset.search, q));
+  $("modelList").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.dataset.edit;
+    const model = ev.target.querySelector("[data-search]").value.trim();
+    const timeout = Number(ev.target.querySelector("[type=number]").value);
+    const p = S.providers[name];
+    const l = lineup(S);
+    let ok = true;
+    if (model !== p.model || (name === l.active && model !== l.model)) ok = await run(host.model({ provider: name, model }));
+    if (ok && timeout !== Number(p.timeout)) ok = await run(host.timeout({ name, timeout }));
+    if (ok) { delete ui.pings[name]; ui.edit = null; render(); toast("Saved " + name); }
+  });
+
+  /* ---------- Add form ---------- */
+
+  const PRESETS = {
+    openrouter: ["OpenRouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"],
+    ollama: ["Ollama on this computer", "http://localhost:11434/v1", "", true],
+    lmstudio: ["LM Studio on this computer", "http://localhost:1234/v1", "", true],
+    deepseek: ["DeepSeek", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"],
+    openai: ["OpenAI", "https://api.openai.com/v1", "OPENAI_API_KEY"],
+    groq: ["Groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"],
+    together: ["Together AI", "https://api.together.xyz/v1", "TOGETHER_API_KEY"],
+  };
+  $("fPreset").innerHTML = `<option value="">Another OpenAI-compatible service</option>` +
+    Object.keys(PRESETS).map((k) => `<option value="${k}">${PRESETS[k][0]}</option>`).join("");
+
+  function toggleAdd(open) {
+    $("addForm").hidden = !open;
+    $("addBtn").setAttribute("aria-expanded", String(open));
+    if (open) $("fPreset").focus();
+    else { $("addForm").reset(); resetOptions(); syncAdd(); $("addBtn").focus(); }
+  }
+  function resetOptions() { $("fOptions").hidden = true; $("fOptions").innerHTML = ""; $("fError").textContent = ""; }
+  function syncAdd() {
+    const name = $("fName").value.trim();
+    const exists = !!(S && S.providers && Object.prototype.hasOwnProperty.call(S.providers, name));
+    $("fSave").textContent = exists ? "Replace " + name : "Add model";
+    document.querySelectorAll("[data-price]").forEach((el) => { el.hidden = $("fLocal").checked; });
+  }
+  $("fPreset").addEventListener("change", () => {
+    const key = $("fPreset").value;
+    const p = PRESETS[key] || ["", "", ""];
+    $("fName").value = PRESETS[key] ? key : "";
+    $("fUrl").value = p[1];
+    $("fKey").value = p[2];
+    $("fLocal").checked = !!p[3];
+    $("fModel").value = "";
+    resetOptions();
+    syncAdd();
+  });
+  ["fUrl", "fKey"].forEach((id) => $(id).addEventListener("input", resetOptions));
+  $("addForm").addEventListener("input", syncAdd);
+  hookPicker($("addForm"), "#fModel", (input, q) => {
+    const url = $("fUrl").value.trim();
+    return /^https?:\/\/\S+/i.test(url) ? () => host.preview(url, $("fKey").value.trim(), q) : null;
+  });
+  $("addForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const local = $("fLocal").checked;
+    const price = (id) => (local || $(id).value === "" ? null : Number($(id).value));
+    const name = $("fName").value.trim();
+    const key = $("fKey").value.trim();
+    $("fError").textContent = "";
+    $("fSave").disabled = true;
+    try {
+      render(await host.add({
+        name, base_url: $("fUrl").value.trim(), model: $("fModel").value.trim(), api_key_env: key,
+        requires_key: !!key, timeout: Number($("fTimeout").value) || 180, is_local: local,
+        input_price_per_m: price("fIn"), output_price_per_m: price("fOut"),
+      }));
+      delete ui.pings[name];
+      toggleAdd(false);
+      toast("Added " + name);
+    } catch (e) { $("fError").textContent = e.message; }
+    $("fSave").disabled = false;
+  });
+
+  /* ---------- Start and poll ---------- */
+
+  async function loadAgents() {
+    if (!host.agents) return;
+    try { agents = await host.agents(); } catch (e) { return; }
+    renderAgents();
+  }
+  let polling = false;
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    const before = changes;
+    try {
+      const s = await host.status();
+      offline = false;
+      if (before === changes) render(s); // drop answers that a change has overtaken
+    } catch (e) {
+      offline = true;
+      if (S) render();
+      else {
+        $("band").dataset.tone = "warn";
+        $("headline").textContent = "Can't reach Sidekick";
+        $("subline").textContent = e.message;
+      }
+    }
+    polling = false;
+  }
+
+  host.start(() => {
+    poll();
+    loadAgents();
+    setInterval(() => { if (document.visibilityState !== "hidden") poll(); }, 3000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "hidden") poll(); });
+  }).catch((e) => {
+    $("band").dataset.tone = "warn";
+    $("headline").textContent = "The panel couldn't start";
+    $("subline").textContent = e.message;
+  });
+})();
+</script>
+</body>
+</html>

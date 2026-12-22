@@ -18,8 +18,8 @@ Your main AI agent (**Antigravity**, **Claude Code**, or **OpenAI Codex**) is gr
 **Sidekick** connects your main agent to **one or more external or local models**. Your main agent keeps planning and reviewing; Sidekick handles the routine work in the background.
 
 - **Add multiple models** — connect Ollama, LM Studio, vLLM, Basalt, OpenRouter, DeepSeek, OpenAI, Groq, or any OpenAI-compatible URL.
-- **Switch anytime** — click any model card in the panel to make it active.
-- **Track real spending** — external API pricing is pulled automatically so you can see exactly how much you spend. Local models stay **`FREE`**.
+- **Switch anytime** — select any model in the panel to make it active.
+- **Track real spending** — external API pricing is pulled automatically so you can see exactly how much you spend. Local models stay **Free**.
 
 ---
 
@@ -36,7 +36,7 @@ Just open the web panel — **all settings load automatically**:
 
 ### 1-Click Setup for Antigravity, Claude Code & Codex
 
-Scroll to **Platform Integrations** in the web panel and connect **Antigravity**, **Claude Code**, or **OpenAI Codex** with a single click. No manual JSON editing, no CLI required.
+Find **Connected agents** in the web panel and connect **Antigravity**, **Claude Code**, or **OpenAI Codex** with a single click. No manual JSON editing, no CLI required.
 
 <p align="center">
   <img src="assets/web-integrations.png" width="90%" alt="1-Click Platform Integrations" />
@@ -56,23 +56,23 @@ Scroll to **Platform Integrations** in the web panel and connect **Antigravity**
 
 ## Adding Models & Switching Anytime
 
-Open **1. Providers** → **`+ Add Provider`**. Paste your **Base URL** (and **API Key** directly, or an env variable name — both work). Sidekick automatically fetches available models and selects the model if only one is exposed. Set a custom **`Timeout (s)`** if your local GPU unloads models when idle.
+Choose **Add a model**, pick a service (or enter any OpenAI-compatible address), and paste your **API key** or the name of an environment variable that holds it. Type in the **Model** field to search the models that service offers. If your local GPU unloads models when idle, raise the timeout under **Timeout and prices**.
 
 <p align="center">
-  <img src="assets/web-providers.png" width="90%" alt="Add Provider with Auto Model Fetch" />
+  <img src="assets/web-providers.png" width="90%" alt="Adding a model with live model search" />
 </p>
 
-Click any card under **2. Active Model** to switch your active model instantly:
+Select a model in the list to send work to it. The others stay as backups, in the order shown. **Test** checks the connection and **Edit** changes the model or timeout:
 
 <p align="center">
-  <img src="assets/web-active-model.png" width="90%" alt="Active Model Selector" />
+  <img src="assets/web-active-model.png" width="90%" alt="Model list with the active model and its backups" />
 </p>
 
 ---
 
 ## Reasoning / Thinking Modes
 
-Choose how Sidekick handles thinking across every connected model right from the top bar:
+Choose how Sidekick handles thinking across every connected model under **Thinking effort**:
 
 - **`Auto`** *(default)* — lets your main agent or Sidekick pick the right thinking level for each task.
 - **`Off` / `Low` / `Medium` / `High` / `Max`** — forces that level globally across all models.
@@ -85,7 +85,7 @@ Choose how Sidekick handles thinking across every connected model right from the
 
 ## Antigravity Built-in Side Pane
 
-In **Antigravity**, Sidekick also runs as a native side pane — just ask **"Open the Sidekick control panel"**. You get the same live controls (**Reasoning**, **Providers**, **Active Model**, **`↑ Updates`**) plus real-time charts, token breakdown, and spending.
+In **Antigravity**, Sidekick also runs as a native side pane — just ask **"Open the Sidekick control panel"**. It is the same interface as the web panel, laid out for a narrow pane, and it follows Antigravity's light or dark theme.
 
 <p align="center">
   <img src="assets/antigravity-detail.png" width="70%" alt="Sidekick Antigravity Side Pane" />
@@ -93,10 +93,10 @@ In **Antigravity**, Sidekick also runs as a native side pane — just ask **"Ope
 
 ### Accurate Speed & Real Spending
 
-Local models show **`FREE`** so they never mix into your real cloud spend. When a server reports `timings.predicted_per_second`, Sidekick displays the true decode speed (`t/s`) instead of skewing it with cold-start VRAM warmup time.
+Local models show **Free** so they never mix into your real cloud spend. When a server reports `timings.predicted_per_second`, Sidekick displays the true decode speed (`tok/s`) instead of skewing it with cold-start VRAM warmup time.
 
 <p align="center">
-  <img src="assets/antigravity-recent.png" width="78%" alt="Recent Tasks with Real Decode Speed and FREE Badge" />
+  <img src="assets/antigravity-recent.png" width="78%" alt="Task history with tokens, speed and cost" />
 </p>
 
 ---

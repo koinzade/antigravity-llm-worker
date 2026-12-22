@@ -269,7 +269,8 @@ _ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def is_env_var_name(value: str) -> bool:
-    return bool(_ENV_VAR_RE.match(value))
+    """True for names like OPENROUTER_API_KEY, False for pasted keys such as gsk_abc123."""
+    return bool(_ENV_VAR_RE.match(value)) and (value == value.upper() or value in os.environ)
 
 
 def normalize_direct_key(value: str) -> str:
