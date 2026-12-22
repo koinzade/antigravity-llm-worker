@@ -949,7 +949,37 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b"{}"
         return json.loads(raw.decode("utf-8"))
 
+    def _own_hosts(self) -> set[str]:
+        port = self.server.server_port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if port == 80:  # browsers omit the default port
+            hosts |= {"127.0.0.1", "localhost"}
+        return hosts
+
+    def _reject_untrusted(self, is_post: bool = False) -> bool:
+        """Refuse DNS-rebinding and cross-site requests; True if a response was already sent."""
+        hosts = self._own_hosts()
+        origin = self.headers.get("Origin")
+        status, error = 0, ""
+        if self.headers.get("Host", "").strip().lower() not in hosts:
+            status, error = 403, "Forbidden host"
+        elif is_post and origin is not None and origin.strip().lower() not in {f"http://{h}" for h in hosts}:
+            status, error = 403, "Forbidden origin"
+        elif is_post and self.headers.get_content_type() != "application/json":
+            status, error = 415, "Content-Type must be application/json"
+        if not status:
+            return False
+        if is_post:
+            # Drain a small body: closing with unread data can reset the connection before the reply arrives.
+            length = self.headers.get("Content-Length", "")
+            if length.isdecimal() and int(length) <= 1_000_000:
+                self.rfile.read(int(length))
+        self._send_json({"ok": False, "error": error}, status)
+        return True
+
     def do_GET(self) -> None:
+        if self._reject_untrusted():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             raw = DASHBOARD_HTML.encode("utf-8")
@@ -1000,6 +1030,8 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self) -> None:
+        if self._reject_untrusted(is_post=True):
+            return
         parsed = urllib.parse.urlparse(self.path)
         body = self._read_json()
         cfg, cfg_path = worker.load_config()
