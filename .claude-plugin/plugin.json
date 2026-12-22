@@ -1,6 +1,6 @@
 {
   "name": "sidekick",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Sidekick — Multi-Model Worker for AI Agents. Delegate routine coding, patching, summaries, and reviews to Local LLMs (Ollama, LM Studio, vLLM, Basalt) or any OpenAI-compatible API with a live control panel.",
   "author": {
     "name": "koinzade",

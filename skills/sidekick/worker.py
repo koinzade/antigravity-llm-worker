@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 _LOG_LOCK = threading.Lock()
 _CONFIG_LOCK = threading.Lock()
 
