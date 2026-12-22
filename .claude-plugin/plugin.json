@@ -9,5 +9,17 @@
   "repository": "https://github.com/koinzade/sidekick",
   "license": "PolyForm-Noncommercial-1.0.0",
   "skills": "./skills",
-  "mcpServers": "./.mcp.json"
+  "mcpServers": {
+    "sidekick": {
+      "command": "python",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/skills/sidekick/mcp_server.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "SIDEKICK_HOST": "claude"
+      }
+    }
+  }
 }

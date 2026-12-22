@@ -121,12 +121,11 @@ class TestMultiHostMcp(unittest.TestCase):
     def test_adapter_manifests_valid(self) -> None:
         claude_manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(claude_manifest["name"], "sidekick")
-        self.assertEqual(claude_manifest["mcpServers"], "./.mcp.json")
-
-        claude_mcp = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
-        srv = claude_mcp["mcpServers"]["sidekick"]
+        srv = claude_manifest["mcpServers"]["sidekick"]
         self.assertIn("${CLAUDE_PLUGIN_ROOT}", srv["args"][0])
         self.assertEqual(srv["env"]["SIDEKICK_HOST"], "claude")
+        # A root .mcp.json is also read as project config, where ${CLAUDE_PLUGIN_ROOT} is not expanded.
+        self.assertFalse((ROOT / ".mcp.json").exists())
 
         codex_toml = (ROOT / "adapters" / "codex" / "config.toml.example").read_text(encoding="utf-8")
         try:
