@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 11 880 208" role="img" aria-labelledby="t" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif">
+  <title id="t">Your agent plans and hands a task to Sidekick. Sidekick sends it to the model in use, or to a backup if that fails. The answer or file diff goes back to your agent, which checks it.</title>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a5b1ab"/></marker></defs>
+  <g fill="#262c29" stroke="#4b5550"><rect x="1" y="50" width="210" height="110" rx="10"/><rect x="650" y="21" width="229" height="76" rx="10"/><rect x="650" y="133" width="229" height="76" rx="10" stroke-dasharray="5 4"/></g>
+  <rect x="345" y="50" width="180" height="110" rx="10" fill="#1a5c44"/>
+  <g fill="#e7ece9" font-size="17" font-weight="600"><text x="22" y="95">Your coding agent</text><text x="671" y="54">Model in use</text><text x="671" y="166">Backup</text></g>
+  <g fill="#a5b1ab" font-size="14.5"><text x="22" y="121">Plans the work and</text><text x="22" y="140">checks the result</text><text x="671" y="77">Local or cloud</text><text x="671" y="189">Steps in if the first one fails</text>
+    <text x="278" y="77" text-anchor="middle">Routine task</text><text x="278" y="152" text-anchor="middle">Answer or diff</text></g>
+  <text x="366" y="95" fill="#f2f9f5" font-size="17" font-weight="600">Sidekick</text><g fill="#b9d8ca" font-size="14.5"><text x="366" y="121">Passes it on, tracks</text><text x="366" y="140">tokens and cost</text></g>
+  <g stroke="#a5b1ab" stroke-width="2" fill="none"><path d="M219 88H337" marker-end="url(#a)"/><path d="M337 128H219" marker-end="url(#a)"/><path d="M533 88H588V59H642" marker-end="url(#a)" marker-start="url(#a)"/><path d="M533 128H588V171H642" stroke-dasharray="5 4" marker-end="url(#a)" marker-start="url(#a)"/></g>
+</svg>

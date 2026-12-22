@@ -1,106 +1,96 @@
-<p align="center">
-  <img src="assets/logo.svg" width="80" alt="Sidekick Logo" />
-</p>
+<img src="assets/logo.svg" width="64" alt="">
 
-<h1 align="center">Sidekick</h1>
+# Sidekick
 
-<p align="center">
-  <strong>Delegate routine tasks from your main AI coding agent to a local or lower-cost model.</strong><br/>
-  Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, and <strong>OpenAI Codex</strong>.
-</p>
+Let your coding agent hand routine work to a local or cheaper model.
 
----
+Claude Code, Antigravity and Codex are good at planning and checking work. They are an expensive way to write boilerplate, summarize a file or draft tests. Sidekick gives your agent a second model for those jobs. The agent still decides what to hand over, and still checks what comes back.
 
-## What is Sidekick?
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-dark.png">
+  <img src="assets/dashboard-light.png" alt="Sidekick dashboard showing the model in use, its backup, and recent tasks with tokens, time, speed and cost">
+</picture>
 
-Your main AI agent (**Antigravity**, **Claude Code**, or **OpenAI Codex**) is great at planning, architecture, and verifying results — but using it for every small edit, summary, translation, or code review eats up quota quickly.
+## How it works
 
-**Sidekick** connects your main agent to **one or more external or local models**. Your main agent keeps planning and reviewing; Sidekick handles the routine work in the background.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works-dark.svg">
+  <img src="assets/how-it-works-light.svg" alt="Your agent hands a routine task to Sidekick. Sidekick sends it to the model in use, or to a backup if that fails, and returns an answer or a diff for your agent to check.">
+</picture>
 
-- **Add multiple models** — connect Ollama, LM Studio, vLLM, Basalt, OpenRouter, DeepSeek, OpenAI, Groq, or any OpenAI-compatible URL.
-- **Switch anytime** — select any model in the panel to make it active.
-- **Track real spending** — external API pricing is pulled automatically so you can see exactly how much you spend. Local models stay **Free**.
+Sidekick is an MCP server with a control panel. It is written in Python and needs no other packages.
 
----
+- **Any OpenAI-compatible model.** Ollama, LM Studio and vLLM on your own computer, or OpenRouter, DeepSeek, OpenAI, Groq and Together in the cloud.
+- **Backups.** If the model in use fails, the next one in the list takes the task.
+- **Diffs for file edits.** Your agent sees exactly what changed. Large files are patched instead of rewritten.
+- **A record of every task.** Tokens, time, speed and cost. Prices marked with `~` are estimates.
 
-## Quick Start (Web Panel)
+## Get started
 
-Just open the web panel — **all settings load automatically**:
+You need [Python 3.9 or newer](https://www.python.org/downloads/) and Git.
 
-- **Windows:** Double-click **`Launch Dashboard.bat`**
-- **macOS / Linux:** Run `./launch-dashboard.sh`
+### Claude Code and Codex
 
-<p align="center">
-  <img src="assets/web-dashboard-full.png" width="90%" alt="Sidekick Web Dashboard" />
-</p>
+1. Download Sidekick to a folder you will keep. Your agent runs it from there.
 
-### 1-Click Setup for Antigravity, Claude Code & Codex
+   ```
+   git clone https://github.com/koinzade/sidekick.git
+   ```
 
-Find **Connected agents** in the web panel and connect **Antigravity**, **Claude Code**, or **OpenAI Codex** with a single click. No manual JSON editing, no CLI required.
+2. Open the dashboard. On Windows, double-click `Launch Dashboard.bat`. On macOS or Linux, run `./launch-dashboard.sh`.
+3. Choose **Add a model**.
+4. Under **Connected agents**, choose **Connect** next to your agent, then restart the agent.
 
-<p align="center">
-  <img src="assets/web-integrations.png" width="90%" alt="1-Click Platform Integrations" />
-</p>
+Connecting adds the Sidekick server, a skill and a short set of delegation rules to your agent's settings. **Disconnect** removes them.
 
----
+### Antigravity
 
-## Using Sidekick
+Run the installer from the downloaded folder, then turn on **Sidekick** in the Plugins Manager.
 
-- **Automatic (default):** You don't need any special command. Once connected, your main agent automatically delegates routine edits, patches, summaries, translations, and reviews to your active Sidekick model.
-- **By name:** To send a specific task straight to Sidekick, just mention it naturally:
-  - *"Write this function with Sidekick."*
-  - *"Summarize this file using Sidekick."*
-  - *"Ask Sidekick to review `app.py`."*
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
 
----
+On macOS or Linux, run `bash scripts/install.sh`.
 
-## Adding Models & Switching Anytime
+## Add a model
 
-Choose **Add a model**, pick a service (or enter any OpenAI-compatible address), and paste your **API key** or the name of an environment variable that holds it. Type in the **Model** field to search the models that service offers. If your local GPU unloads models when idle, raise the timeout under **Timeout and prices**.
+Pick a service, paste an API key if it needs one, and type to search the models it offers. Instead of the key you can enter the name of an environment variable that holds it.
 
-<p align="center">
-  <img src="assets/web-providers.png" width="90%" alt="Adding a model with live model search" />
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/add-model-dark.png">
+  <img src="assets/add-model-light.png" width="720" alt="The form for adding a model, with search results for qwen">
+</picture>
 
-Select a model in the list to send work to it. The others stay as backups, in the order shown. **Test** checks the connection and **Edit** changes the model or timeout:
+Local models can take a while to load. If yours times out, raise the limit under **Timeout and prices**.
 
-<p align="center">
-  <img src="assets/web-active-model.png" width="90%" alt="Model list with the active model and its backups" />
-</p>
+## Use it
 
----
+Once connected, your agent can hand over suitable work without being asked. You can also ask for it by name:
 
-## Reasoning / Thinking Modes
+- "Write tests for `invoices.py` with Sidekick."
+- "Summarize this file using Sidekick."
+- "Ask Sidekick to review my last change."
 
-Choose how Sidekick handles thinking across every connected model under **Thinking effort**:
+To pause delegation, turn Sidekick off in the dashboard. Your agent then does the work itself.
 
-- **`Auto`** *(default)* — lets your main agent or Sidekick pick the right thinking level for each task.
-- **`Off` / `Low` / `Medium` / `High` / `Max`** — forces that level globally across all models.
+**Thinking effort** sets how long models reason before they answer. **Auto** picks a level for each task.
 
-<p align="center">
-  <img src="assets/web-reasoning.png" width="90%" alt="Reasoning and Thinking Effort Selector" />
-</p>
+## In Antigravity
 
----
+Ask Antigravity to "Open the Sidekick control panel". The same controls open in a side pane and follow the editor's light or dark theme.
 
-## Antigravity Built-in Side Pane
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pane-dark.png">
+  <img src="assets/pane-light.png" width="380" alt="Sidekick in a narrow side pane">
+</picture>
 
-In **Antigravity**, Sidekick also runs as a native side pane — just ask **"Open the Sidekick control panel"**. It is the same interface as the web panel, laid out for a narrow pane, and it follows Antigravity's light or dark theme.
+## Your code and keys
 
-<p align="center">
-  <img src="assets/antigravity-detail.png" width="70%" alt="Sidekick Antigravity Side Pane" />
-</p>
-
-### Accurate Speed & Real Spending
-
-Local models show **Free** so they never mix into your real cloud spend. When a server reports `timings.predicted_per_second`, Sidekick displays the true decode speed (`tok/s`) instead of skewing it with cold-start VRAM warmup time.
-
-<p align="center">
-  <img src="assets/antigravity-recent.png" width="78%" alt="Task history with tokens, speed and cost" />
-</p>
-
----
+- Tasks go straight from your computer to the model you chose. With a local model, that text stays on your machine. With a cloud model, or a cloud backup, the provider receives it.
+- A pasted API key is saved as plain text in `skills/sidekick/config.json`, which Git ignores. Use an environment variable if you don't want it on disk.
+- The dashboard listens only on your own computer, at `127.0.0.1`.
 
 ## License
 
-**PolyForm Noncommercial 1.0.0** — free for personal, educational, and noncommercial use. Commercial use, resale, or bundling in paid products requires a separate license from the author. See [LICENSE](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE). Free for personal, educational and other noncommercial use. For commercial use, contact the author for a separate license.
