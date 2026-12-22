@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -201,12 +202,28 @@ def _check_github_update() -> dict[str, Any]:
     }
 
 
+def _is_own_update_url(url: str) -> bool:
+    """Accept only release-tag or branch archives of GITHUB_REPO.
+
+    GitHub also serves pull-request refs and fork commits under the parent repo's path,
+    so the path prefix alone does not prove the code is ours.
+    """
+    repo = re.escape(GITHUB_REPO)
+    tag = r"v?\d+(?:\.\d+)+[\w.-]*"  # the dot keeps commit hashes out
+    return re.fullmatch(
+        rf"https://api\.github\.com/repos/{repo}/zipball/(?:refs/tags/)?{tag}"
+        rf"|https://github\.com/{repo}/archive/refs/(?:heads|tags)/[\w.-]+\.zip",
+        url,
+        re.ASCII | re.IGNORECASE,
+    ) is not None
+
+
 def _apply_github_update(zipball_url: str | None = None) -> dict[str, Any]:
     url = (zipball_url or "").strip()
     if not url:
         check = _check_github_update()
         url = str(check.get("zipball_url") or "")
-    if not url or not url.startswith(("https://api.github.com/", "https://github.com/")):
+    if not _is_own_update_url(url):
         url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
     req = urllib.request.Request(url, headers={"User-Agent": f"sidekick/{worker.VERSION}"})
     try:
