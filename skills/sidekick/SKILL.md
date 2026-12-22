@@ -8,7 +8,7 @@ description: >-
   planning and verification. Works with Antigravity, Claude Code, and OpenAI Codex.
 ---
 
-# Sidekick Delegation Skill (`sidekick` v1.6.0)
+# Sidekick Delegation Skill (`sidekick` v1.6.1)
 
 Separate responsibilities cleanly:
 - **Lead Agent (Antigravity / Claude Code / Codex):** Plan, pick target files, pass minimal context, review diffs independently, run tests/builds, and own final quality.

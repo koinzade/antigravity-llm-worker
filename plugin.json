@@ -1,7 +1,7 @@
 {
   "name": "sidekick",
   "displayName": "Sidekick",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Multi-Model Worker for AI Agents. Save primary quota by delegating routine coding, patching, summaries, and reviews to Local LLMs (Ollama, LM Studio, vLLM, Basalt) or any OpenAI-compatible API across Antigravity, Claude Code, and Codex.",
   "logo": "assets/logo.svg",
   "author": {

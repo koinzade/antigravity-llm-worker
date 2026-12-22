@@ -4,7 +4,7 @@ Zero-dependency one-click platform integration manager for sidekick.
 Safely connects / disconnects sidekick in:
   - Claude Code (Desktop & CLI): ~/.claude.json + ~/.claude/skills/sidekick/
   - OpenAI Codex (CLI & IDE):    ~/.codex/config.toml + ~/.agents/skills/sidekick/
-  - Antigravity:                 ~/.gemini/config/plugins/sidekick/mcp_config.json
+  - Antigravity:                 ~/.gemini/config/plugins/sidekick/ (plugin files + mcp_config.json)
 
 All functions accept an optional home_dir override for isolated unit testing.
 """
@@ -40,7 +40,11 @@ _CODEX_SECTION_RE = re.compile(
 
 
 def _python_cmd() -> str:
-    return sys.executable or ("python" if os.name == "nt" else "python3")
+    exe = sys.executable or ("python" if os.name == "nt" else "python3")
+    # The Windows launcher runs under pythonw.exe; agents need the console build for stdio.
+    if Path(exe).name.lower() == "pythonw.exe" and Path(exe).with_name("python.exe").exists():
+        return str(Path(exe).with_name("python.exe"))
+    return exe
 
 
 def _mcp_server_fwd() -> str:
@@ -137,6 +141,36 @@ def _antigravity_paths(home: Path) -> Path:
     return home / ".gemini" / "config" / "plugins" / "sidekick" / "mcp_config.json"
 
 
+# What Antigravity needs to recognise the folder as a plugin. The server itself runs from PLUGIN_ROOT.
+_ANTIGRAVITY_FILES = ("plugin.json", "assets/logo.svg", "rules/AGENTS.md", "skills/sidekick/SKILL.md")
+
+
+def _antigravity_is_checkout(plugin_dir: Path) -> bool:
+    """True if the plugin folder is a full copy of Sidekick, whose files are not ours to manage."""
+    return (plugin_dir / ".git").exists() or plugin_dir.resolve() == PLUGIN_ROOT.resolve()
+
+
+def _copy_antigravity_files(plugin_dir: Path) -> None:
+    if _antigravity_is_checkout(plugin_dir):
+        return
+    for rel in _ANTIGRAVITY_FILES:
+        dest = plugin_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(PLUGIN_ROOT / rel, dest)
+
+
+def _remove_antigravity_files(plugin_dir: Path) -> None:
+    if _antigravity_is_checkout(plugin_dir):
+        return
+    for rel in _ANTIGRAVITY_FILES:
+        (plugin_dir / rel).unlink(missing_ok=True)
+    for sub in ("assets", "rules", "skills/sidekick", "skills"):
+        try:
+            (plugin_dir / sub).rmdir()  # only succeeds when empty
+        except OSError:
+            pass
+
+
 def _codex_block() -> str:
     py = _python_cmd().replace("\\", "/")
     srv = _mcp_server_fwd()
@@ -220,7 +254,9 @@ def get_integrations_status(home_dir: Path | None = None) -> list[dict[str, Any]
             "connected": ag_connected,
             "detected": ag_detected,
             "config_path": str(ag_cfg),
-            "skill_installed": (ag_cfg.parent / "plugin.json").exists(),
+            "skill_installed": all(
+                (ag_cfg.parent / rel).exists() for rel in ("plugin.json", "skills/sidekick/SKILL.md")
+            ),
             "rules_installed": (ag_cfg.parent / "rules" / "AGENTS.md").exists(),
             "note": "Uses built-in side-pane dashboard. Reload plugin after connecting.",
         },
@@ -290,6 +326,7 @@ def install_integration(target: str, home_dir: Path | None = None) -> dict[str, 
             },
         }
         data["mcpServers"] = servers
+        _copy_antigravity_files(cfg_path.parent)
         _save_json_atomic(cfg_path, data)
         return {
             "ok": True,
@@ -339,6 +376,7 @@ def remove_integration(target: str, home_dir: Path | None = None) -> dict[str, A
                 del servers["sidekick"]
                 data["mcpServers"] = servers
                 _save_json_atomic(cfg_path, data)
+        _remove_antigravity_files(cfg_path.parent)
         return {"ok": True, "target": "antigravity", "message": "Disconnected from Antigravity."}
 
     return {"ok": False, "error": f"Unknown integration target: {target}"}

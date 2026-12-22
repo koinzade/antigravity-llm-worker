@@ -29,8 +29,6 @@ Sidekick is an MCP server with a control panel. It is written in Python and need
 
 You need [Python 3.9 or newer](https://www.python.org/downloads/) and Git.
 
-### Claude Code and Codex
-
 1. Download Sidekick to a folder you will keep. Your agent runs it from there.
 
    ```
@@ -39,19 +37,9 @@ You need [Python 3.9 or newer](https://www.python.org/downloads/) and Git.
 
 2. Open the dashboard. On Windows, double-click `Launch Dashboard.bat`. On macOS or Linux, run `./launch-dashboard.sh`.
 3. Choose **Add a model**.
-4. Under **Connected agents**, choose **Connect** next to your agent, then restart the agent.
+4. Under **Connected agents**, choose **Connect** next to your agent, then restart the agent. In Antigravity, turn on **Sidekick** in the Plugins Manager instead of restarting.
 
 Connecting adds the Sidekick server, a skill and a short set of delegation rules to your agent's settings. **Disconnect** removes them.
-
-### Antigravity
-
-Run the installer from the downloaded folder, then turn on **Sidekick** in the Plugins Manager.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-```
-
-On macOS or Linux, run `bash scripts/install.sh`.
 
 ## Add a model
 

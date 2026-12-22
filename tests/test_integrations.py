@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIR = ROOT / "skills" / "sidekick"
@@ -107,6 +108,42 @@ class TestIntegrations(unittest.TestCase):
             self.assertTrue(rem["ok"])
             status2 = {i["id"]: i for i in integrations.get_integrations_status(home)}
             self.assertFalse(status2["antigravity"]["connected"])
+
+    def test_antigravity_connect_installs_a_complete_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            plugin = home / ".gemini" / "config" / "plugins" / "sidekick"
+            # What 1.6.0 left behind: only the server entry. Connecting again must repair it.
+            plugin.mkdir(parents=True)
+            (plugin / "mcp_config.json").write_text('{"mcpServers": {"sidekick": {}, "other": {}}}', encoding="utf-8")
+            integrations.install_integration("antigravity", home)
+            status = {i["id"]: i for i in integrations.get_integrations_status(home)}["antigravity"]
+            self.assertTrue(status["connected"] and status["skill_installed"] and status["rules_installed"])
+            self.assertEqual(json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))["name"], "sidekick")
+
+            (plugin / "rules" / "mine.md").write_text("keep", encoding="utf-8")
+            integrations.remove_integration("antigravity", home)
+            left = sorted(p.relative_to(plugin).as_posix() for p in plugin.rglob("*") if p.is_file())
+            self.assertEqual(left, ["mcp_config.json", "rules/mine.md"])
+            servers = json.loads((plugin / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertEqual(list(servers), ["other"])
+
+    def test_antigravity_leaves_a_full_checkout_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            plugin = home / ".gemini" / "config" / "plugins" / "sidekick"
+            (plugin / ".git").mkdir(parents=True)
+            (plugin / "plugin.json").write_text("{}", encoding="utf-8")
+            integrations.install_integration("antigravity", home)
+            integrations.remove_integration("antigravity", home)
+            self.assertEqual((plugin / "plugin.json").read_text(encoding="utf-8"), "{}")
+
+    def test_agents_get_console_python(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("python.exe", "pythonw.exe"):
+                (Path(tmp) / name).touch()
+            with mock.patch.object(integrations.sys, "executable", str(Path(tmp) / "pythonw.exe")):
+                self.assertEqual(Path(integrations._python_cmd()).name, "python.exe")
 
     def test_marketplace_and_launchers_exist(self) -> None:
         mkt = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
